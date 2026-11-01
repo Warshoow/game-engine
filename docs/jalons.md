@@ -250,8 +250,10 @@ jauges des mobs, variables d'environnement du monde). Essais en attente :
   de seed manque.
 
 **Pas planifiés :** #25 terrain lisse, #29 bord du monde, #35 véhicules,
-#36 multijoueur, #37 audio, #42 menu principal (après #45, faible
-priorité).
+#36 multijoueur, ~~#37 audio~~, #42 menu principal (après #45, faible
+priorité). #37 choisi par Warshow le 2026-11-01 après les mobs qui
+attaquent : fait le jour même (sons calculés ou OGG, ambiance ; options
+dans #74, à écouter sous Windows : #75).
 
 ## Plus tard (non ordonné)
 

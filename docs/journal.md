@@ -1508,3 +1508,32 @@ vie à 0, et la régénération du même tick la remontait avant le test de
 mort. Le test de mort passe maintenant en premier. Le défaut existait
 déjà pour un mob qui guérit.
 
+## 2026-11-01 — Sons (#37)
+
+Le son suit le chemin des textures : une entrée nomme ses sons, et un nom
+désigne soit un fichier, soit un son que le moteur calcule depuis
+quelques nombres (forme d'onde, hauteur de départ et d'arrivée, durée,
+graine). Une IA n'écrit pas un fichier audio, mais elle écrit ces
+nombres, comme elle écrit une texture calculée. Les octets d'un fichier
+vont dans la save, comme les pixels : un monde reste audible sans les
+fichiers d'origine.
+
+Minecraft donne à chaque bloc un « type de son » pris dans une liste
+figée dans son code. Ici un son se déclare une fois sous un nom et
+plusieurs entrées le citent : la liste n'existe pas, un contenu en ajoute.
+
+L'ambiance réutilise les conditions des jauges, plus une nouvelle,
+`SkyLight`, qui lit la lumière du ciel à la tête : c'est elle qui
+distingue une grotte. La même condition servira à faire brûler un zombie
+au soleil (reporté dans #72).
+
+Pour la lecture, `bevy_audio` était déjà compilé et suffit : gauche ou
+droite, volume qui baisse avec la distance. Il ne sait pas étouffer un
+son derrière un mur ; `bevy_seedling` le saurait, au prix d'un deuxième
+système audio, et attend ce besoin (#74). Les sons calculés passent par
+un WAV fabriqué en mémoire (feature `wav` de Bevy) plutôt que par un type
+de source à nous : un seul chemin de lecture pour les deux sortes de son.
+
+Rien n'a été écouté : WSL n'a pas de sortie son. Un test vérifie que le
+lecteur de Bevy décode chaque son livré, le reste se juge à l'oreille
+sous Windows (#75).

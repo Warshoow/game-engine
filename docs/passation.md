@@ -181,6 +181,21 @@ WSL le rendu est logiciel et rame — normal.
   refusée : un monde doit se charger dans un jeu sans survie. Les jauges
   sont portées par le joueur seul : une variable du monde (température
   d'une zone que lisent les mobs) est un autre mécanisme (#65).
+- **Sons** (#37, `voxel_core::soundgen`, `voxel_core::ambience`,
+  `src/audio.rs`) : `sounds` d'une entrée (un nom par moment) et
+  `generated_sounds` (sons calculés, nom global comme une texture) ; un
+  nom sans définition = un OGG de `assets/sounds/`, dont le registre
+  garde les octets (`sound_files`, dans la save). Un système qui veut un
+  son écrit un message `PlaySound` par `Commands` (`play_entry_sound`
+  pour le son d'une entrée) ; `play_sounds` le joue, 32 au plus. La
+  ressource `Sounds` (handles par nom) est **retirée au rechargement**
+  (touche R) et refaite par `build_sounds`, qui refait aussi les boucles
+  d'ambiance. `ambience.ron` suit `survival.ron` (fichier du jeu, copie
+  dans la save) ; ses conditions passent par `Vitals::hold`. `Action`
+  n'est plus `Copy` (`Action::Sound(String)`). Bevy a la feature `wav` :
+  les sons calculés sont joués comme des WAV (test
+  `every_shipped_sound_decodes_in_the_game_player`). Sous WSL, pas de
+  sortie son : écouter sous Windows.
 - **Liquides** (#28) : le voxel reste l'ID du liquide, son niveau est dans
   `VoxelWorld::levels` (absent = source, `Some(0)` = chute, sinon distance
   à plat en voxels). `set_voxel` efface le niveau : écrire le niveau
@@ -807,6 +822,15 @@ Détail dans `docs/journal.md`. Tickets GitHub fermés ou à fermer au push.
   Reportés dans #72 : joueur intouchable après un coup, brûler au
   soleil, riposte, écran rouge, projectiles, mob contre mob, mode
   paisible.
+- **Sons** (#37, choisi par Warshow après #72). Exploration et options
+  dans #74 ; design doc amendé d'abord (§3.1, §3.6, §3.10). Sons calculés
+  ou OGG, `sounds` par entrée (casse, pose, pas, coup, blessé, mort, cri,
+  manger), effet `Sound` des règles (lampe, lave), ambiance en boucle sous
+  conditions avec la nouvelle condition `SkyLight` (vent, grotte, sous
+  l'eau). `core.ron` n'a que des sons calculés. Rien écouté (pas de son
+  sous WSL) : liste de test Windows dans #75. Reportés dans #74 : son
+  étouffé derrière un mur, écho, musique, réglage du volume, eau qui
+  coule, pas des mobs, chute, cri du joueur.
 
 ## Prochaines étapes
 
@@ -852,7 +876,8 @@ donnée ; validé sous Windows, #33 et #66 fermés ; options : #65).
 Combat et jauges des mobs (fait le 2026-11-01, à essayer sous Windows : #69 ;
 options : #68). Icônes 3D et apparence des items (fait le 2026-11-01, à
 essayer sous Windows : #71 ; options : #70). Mobs qui attaquent (fait
-le 2026-11-01, à essayer sous Windows : #73 ; options : #72). **Tout ce qui attend la 4060** (#53, #51, #30, #23, la
+le 2026-11-01, à essayer sous Windows : #73 ; options : #72). Sons (fait
+le 2026-11-01, à écouter sous Windows : #75 ; options : #74). **Tout ce qui attend la 4060** (#53, #51, #30, #23, la
 mer, le coût des mobs) est rassemblé dans **#64** (label `qa`).
 Ce qui a été reporté (#18, #27, #28) est listé
 dans `docs/jalons.md`, « Plus tard », et dans #49.
