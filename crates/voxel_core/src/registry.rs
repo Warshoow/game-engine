@@ -514,30 +514,40 @@ impl Registry {
         self.iter().flat_map(|(_, e)| &e.generated_sounds).find(|g| g.name == name)
     }
 
-    /// Lit dans `dir` l'OGG (`<nom>.ogg`) de chaque son cité qui n'est pas
-    /// calculé, et garde ses octets. Sans fichier, les octets déjà gardés
-    /// (venus d'une save) restent ; sinon erreur.
+    /// Lit dans `dir` l'OGG de chaque son cité qui n'est pas calculé, et
+    /// garde ses octets : `<nom>.ogg`, ou ses variantes `<nom>_1.ogg`,
+    /// `<nom>_2.ogg`… (le jeu en tire une au hasard). Sans fichier, les
+    /// octets déjà gardés (venus d'une save) restent ; sinon erreur.
     pub fn load_sounds(&mut self, dir: &Path) -> Result<(), LoadError> {
         let mut sounds = Vec::new();
         for name in self.cited_sounds() {
             if self.generated_sound(name).is_some() {
                 continue;
             }
-            let path = dir.join(format!("{name}.ogg"));
-            let sound = match std::fs::read(&path) {
-                Ok(bytes) => SoundFile { name: name.clone(), bytes },
-                Err(e) => self.sounds.iter().find(|s| &s.name == name).cloned().ok_or_else(|| LoadError::Sound {
+            let read = |file: String| std::fs::read(dir.join(file)).ok();
+            let mut found: Vec<Vec<u8>> = read(format!("{name}.ogg")).into_iter().collect();
+            if found.is_empty() {
+                found = (1..).map_while(|i| read(format!("{name}_{i}.ogg"))).collect();
+            }
+            let before = sounds.len();
+            sounds.extend(found.into_iter().map(|bytes| SoundFile { name: name.clone(), bytes }));
+            if sounds.len() == before {
+                let kept = self.sounds.iter().filter(|s| &s.name == name).cloned();
+                sounds.extend(kept);
+            }
+            if sounds.len() == before {
+                return Err(LoadError::Sound {
                     name: name.clone(),
-                    reason: format!("{} : {e}", path.display()),
-                })?,
-            };
-            sounds.push(sound);
+                    reason: format!("ni {0}.ogg ni {0}_1.ogg dans {1}", name, dir.display()),
+                });
+            }
         }
         self.sounds = sounds;
         Ok(())
     }
 
-    /// Les sons lus dans des fichiers.
+    /// Les sons lus dans des fichiers ; une variante = une ligne de plus
+    /// sous le même nom.
     pub fn sound_files(&self) -> &[SoundFile] {
         &self.sounds
     }
@@ -740,9 +750,9 @@ mod tests {
         // Le fichier livré avec le jeu : un RON cassé doit casser les tests,
         // pas le démarrage.
         let mut reg = Registry::from_ron(include_str!("../../../assets/content/core.ron")).unwrap();
-        // Tous ses sons sont calculés : aucun fichier à fournir.
-        reg.load_sounds(Path::new("/nonexistent")).unwrap();
-        assert!(reg.sound_files().is_empty());
+        // Tous ses sons sont dans `assets/sounds/`.
+        reg.load_sounds(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sounds")).unwrap();
+        assert!(reg.sound_files().len() > 50);
         let air = reg.lookup("core:air").expect("core:air");
         assert_eq!(air, ContentId(0));
         assert!(!reg.get(air).unwrap().block().unwrap().solid);
@@ -763,11 +773,15 @@ mod tests {
         let err = reg.load_sounds(&dir).unwrap_err();
         assert!(matches!(&err, LoadError::Sound { .. }), "{err}");
         std::fs::write(dir.join("tap.ogg"), [1, 2]).unwrap();
-        std::fs::write(dir.join("click.ogg"), [3]).unwrap();
+        // Des variantes : `click_1`, `click_2` ; `click_4` sans `click_3`
+        // n'est pas lue.
+        for (i, b) in [(1, 3), (2, 4), (4, 5)] {
+            std::fs::write(dir.join(format!("click_{i}.ogg")), [b]).unwrap();
+        }
         reg.load_sounds(&dir).unwrap();
         assert!(reg.generated_sound("crack").is_some());
         let names: Vec<_> = reg.sound_files().iter().map(|s| (s.name.as_str(), s.bytes.clone())).collect();
-        assert_eq!(names, [("tap", vec![1, 2]), ("click", vec![3])]);
+        assert_eq!(names, [("tap", vec![1, 2]), ("click", vec![3]), ("click", vec![4])]);
         // La save garde les octets : relue sans les fichiers, elle a ses sons.
         let mut again = Registry::from_snapshot(&reg.to_snapshot()).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();

@@ -9,52 +9,31 @@
 //
 // `sounds` (#37) : un nom de son par moment (`break`, `place`, `step` d'un
 // bloc ; `hit`, `hurt`, `death`, `idle` d'un mob ; `hit` d'un item qui
-// frappe ; `eat`). Un nom désigne un son calculé, déclaré une fois dans
-// `generated_sounds` de n'importe quelle entrée (forme d'onde Sine,
-// Square, Saw ou Noise ; hauteur `from` → `to` en Hz, la coupure du filtre
-// pour Noise ; durée, attaque et descente en secondes ; volume ; vibrato
-// (fois par seconde, part de la hauteur) ; graine), sinon un OGG de
-// `assets/sounds/`. Une règle joue un son avec l'effet `Sound(nom)`.
+// frappe ; `eat`). Un nom désigne un OGG de `assets/sounds/` (`<nom>.ogg`,
+// ou des variantes `<nom>_1.ogg`, `<nom>_2.ogg`… tirées au hasard ;
+// origine et licence : `assets/sounds/CREDITS.md`), sinon un son calculé
+// déclaré dans `generated_sounds` d'une entrée. Une règle joue un son avec
+// l'effet `Sound(nom)`.
 [
     (identifier: "core:air",   kind: Block((solid: false, color: (0.0, 0.0, 0.0)))),
     // `drops` : ce que donne le bloc cassé. Absent = lui-même, Some([]) = rien.
     (identifier: "core:grass",
-        sounds: (break: "grass_break", place: "grass_place", step: "grass_step"),
-        generated_sounds: [
-            (name: "grass_break", wave: Noise, from: 2500.0, to: 700.0, duration: 0.16, volume: 0.8, seed: 1),
-            (name: "grass_place", wave: Noise, from: 2000.0, to: 800.0, duration: 0.08, volume: 0.6, seed: 1),
-            (name: "grass_step", wave: Noise, from: 1500.0, to: 700.0, duration: 0.07, volume: 0.3, seed: 1),
-        ],
+        sounds: (break: "dirt_break", place: "dirt_place", step: "grass_step"),
         kind: Block((solid: true,  color: (0.35, 0.6, 0.25), drops: Some(["core:dirt"]),
         texture: Some((side: "grass_side", top: Some("grass_top"), bottom: Some("dirt"))),
         // Une fois sur cinq, une graine de blé en plus de la terre (#34).
         rules: [(on: Broken, when: [Chance(0.2)], then: [Drop("core:wheat_seeds")])]))),
     (identifier: "core:stone",
         sounds: (break: "stone_break", place: "stone_place", step: "stone_step"),
-        generated_sounds: [
-            (name: "stone_break", wave: Noise, from: 3000.0, to: 500.0, duration: 0.18, volume: 0.9, seed: 2),
-            (name: "stone_place", wave: Noise, from: 2000.0, to: 600.0, duration: 0.08, volume: 0.7, seed: 2),
-            (name: "stone_step", wave: Noise, from: 1800.0, to: 900.0, duration: 0.06, volume: 0.35, seed: 2),
-        ],
         kind: Block((solid: true,  color: (0.55, 0.55, 0.58), texture: Some((side: "stone"))))),
     // À l'air libre, la terre redevient de l'herbe (#34, tick aléatoire :
     // deux minutes en moyenne, ici et là).
     (identifier: "core:dirt",
         sounds: (break: "dirt_break", place: "dirt_place", step: "dirt_step"),
-        generated_sounds: [
-            (name: "dirt_break", wave: Noise, from: 900.0, to: 200.0, duration: 0.16, volume: 0.9, seed: 3),
-            (name: "dirt_place", wave: Noise, from: 700.0, to: 250.0, duration: 0.08, volume: 0.7, seed: 3),
-            (name: "dirt_step", wave: Noise, from: 600.0, to: 300.0, duration: 0.06, volume: 0.35, seed: 3),
-        ],
         kind: Block((solid: true,  color: (0.45, 0.30, 0.15), texture: Some((side: "dirt")),
         rules: [(on: Tick, when: [Above("core:air"), Chance(0.5)], then: [ReplaceSelf("core:grass")])]))),
     (identifier: "core:sand",
-        sounds: (break: "sand_break", place: "sand_place", step: "sand_step"),
-        generated_sounds: [
-            (name: "sand_break", wave: Noise, from: 3500.0, to: 1200.0, duration: 0.16, volume: 0.7, seed: 4),
-            (name: "sand_place", wave: Noise, from: 3000.0, to: 1500.0, duration: 0.08, volume: 0.5, seed: 4),
-            (name: "sand_step", wave: Noise, from: 4000.0, to: 2000.0, duration: 0.08, volume: 0.25, seed: 4),
-        ],
+        sounds: (break: "dirt_break", place: "dirt_place", step: "sand_step"),
         kind: Block((solid: true,  color: (0.85, 0.78, 0.55), texture: Some((side: "sand")))),
         recipes: [(inputs: ["core:stone", "core:stone"], count: 2, station: "core:workbench")]),
 
@@ -63,9 +42,6 @@
     // (`emits_light`, #23) et se casse en lampe éteinte.
     (identifier: "core:lamp",
         sounds: (break: "stone_break", place: "stone_place", step: "stone_step"),
-        generated_sounds: [
-            (name: "click", wave: Square, from: 1200.0, duration: 0.03, volume: 0.4),
-        ],
         kind: Block((solid: true, color: (0.30, 0.27, 0.12),
         texture: Some((side: "lamp")),
         rules: [(on: Used, then: [ReplaceSelf("core:lamp_lit"), Sound("click")])])),
@@ -101,11 +77,6 @@
     // la pose debout.
     (identifier: "core:log",
         sounds: (break: "wood_break", place: "wood_place", step: "wood_step"),
-        generated_sounds: [
-            (name: "wood_break", wave: Square, from: 180.0, to: 110.0, duration: 0.12, volume: 0.5, seed: 5),
-            (name: "wood_place", wave: Square, from: 240.0, to: 180.0, duration: 0.07, volume: 0.45, seed: 5),
-            (name: "wood_step", wave: Square, from: 150.0, to: 120.0, duration: 0.05, volume: 0.3, seed: 5),
-        ],
         kind: Block((solid: true, color: (0.40, 0.28, 0.15), orient: Face,
         texture: Some((side: "log_side", top: Some("log_top"), bottom: Some("log_top"))),
         generated_textures: [
@@ -114,12 +85,7 @@
         ]))),
     // `alpha: Mask` + `holes` : on voit à travers le feuillage (#22).
     (identifier: "core:leaves",
-        sounds: (break: "leaves_break", place: "leaves_place", step: "leaves_step"),
-        generated_sounds: [
-            (name: "leaves_break", wave: Noise, from: 5000.0, to: 2500.0, duration: 0.2, volume: 0.5, seed: 6),
-            (name: "leaves_place", wave: Noise, from: 4000.0, to: 2500.0, duration: 0.1, volume: 0.4, seed: 6),
-            (name: "leaves_step", wave: Noise, from: 4500.0, to: 2500.0, duration: 0.08, volume: 0.2, seed: 6),
-        ],
+        sounds: (break: "leaves", place: "leaves", step: "leaves"),
         kind: Block((solid: true, color: (0.22, 0.45, 0.16), alpha: Mask,
         texture: Some((side: "leaves")),
         generated_textures: [(name: "leaves", pattern: Spots, color: (0.22, 0.45, 0.16), noise: 0.35, seed: 3, holes: 0.3)],
@@ -157,7 +123,7 @@
         shape: Some([((7, 0, 7), (9, 10, 9))]), collision: Some([]), orient: Face)),
         recipes: [(inputs: ["core:planks", "core:coal_ore"], count: 4)]),
     (identifier: "core:cactus",
-        sounds: (break: "leaves_break", place: "leaves_place", step: "leaves_step"),
+        sounds: (break: "leaves", place: "leaves", step: "leaves"),
         kind: Block((solid: true, color: (0.30, 0.55, 0.25),
         texture: Some((side: "cactus_side", top: Some("cactus_top"))),
         generated_textures: [
@@ -179,9 +145,6 @@
     // Verre : `Frame` percé partout, seul le cadre reste. Se casse en rien.
     (identifier: "core:glass",
         sounds: (break: "glass_break", place: "stone_place", step: "stone_step"),
-        generated_sounds: [
-            (name: "glass_break", wave: Square, from: 2800.0, to: 1800.0, duration: 0.35, volume: 0.4, vibrato: (30.0, 0.1), seed: 7),
-        ],
         kind: Block((solid: true, color: (0.75, 0.88, 0.92), alpha: Mask,
         texture: Some((side: "glass")),
         generated_textures: [(name: "glass", pattern: Frame, color: (0.75, 0.88, 0.92), noise: 0.1, seed: 8, holes: 1.0)],
@@ -192,21 +155,21 @@
     // (minuteur : exact, et ça pousse aussi en l'absence du joueur). Mûr, il
     // se casse en blé + deux graines.
     (identifier: "core:wheat_seeds",
-        sounds: (break: "leaves_break", place: "leaves_place"),
+        sounds: (break: "leaves", place: "leaves"),
         kind: Block((solid: true, color: (0.55, 0.45, 0.25), alpha: Mask,
         texture: Some((side: "wheat_seeds")),
         generated_textures: [(name: "wheat_seeds", pattern: Spots, color: (0.55, 0.45, 0.25), noise: 0.3, seed: 9, holes: 0.85)],
         rules: [(on: After(60.0), then: [ReplaceSelf("core:wheat_sprout")])],
         drops: Some(["core:wheat_seeds"])))),
     (identifier: "core:wheat_sprout",
-        sounds: (break: "leaves_break", place: "leaves_place"),
+        sounds: (break: "leaves", place: "leaves"),
         kind: Block((solid: true, color: (0.35, 0.65, 0.25), alpha: Mask,
         texture: Some((side: "wheat_sprout")),
         generated_textures: [(name: "wheat_sprout", pattern: Planks, color: (0.35, 0.65, 0.25), noise: 0.3, seed: 10, holes: 0.6)],
         rules: [(on: After(60.0), then: [ReplaceSelf("core:wheat")])],
         drops: Some(["core:wheat_seeds"])))),
     (identifier: "core:wheat",
-        sounds: (break: "leaves_break", place: "leaves_place"),
+        sounds: (break: "leaves", place: "leaves"),
         kind: Block((solid: true, color: (0.85, 0.72, 0.30), alpha: Mask,
         texture: Some((side: "wheat")),
         generated_textures: [(name: "wheat", pattern: Planks, color: (0.85, 0.72, 0.30), noise: 0.3, seed: 11, holes: 0.4)],
@@ -225,11 +188,7 @@
         liquid: Some((spread: 7.0, delay: 0.25, renewable: true, drag: 0.5))))),
     // Lave : opaque, lente, épaisse, ne se renouvelle pas, éclaire à 15 m.
     // Au contact de l'eau, elle devient pierre — une règle, aucun code Rust.
-    (identifier: "core:lava",
-        generated_sounds: [
-            (name: "hiss", wave: Noise, from: 7000.0, to: 3000.0, duration: 0.8, attack: 0.02, volume: 0.6, seed: 8),
-        ],
-        kind: Block((solid: false, color: (0.95, 0.40, 0.05), emits_light: Some(15.0),
+    (identifier: "core:lava", kind: Block((solid: false, color: (0.95, 0.40, 0.05), emits_light: Some(15.0),
         texture: Some((side: "lava")),
         generated_textures: [(name: "lava", pattern: Spots, color: (0.95, 0.40, 0.05), noise: 0.35, seed: 13)],
         liquid: Some((spread: 3.0, delay: 1.5, drag: 0.8)),
@@ -242,12 +201,7 @@
     // autour de son pivot (animation : #32). `size` : la collision, en
     // mètres. Posé depuis l'inventaire (touche G), il ne bouge pas encore.
     (identifier: "core:pig",
-        sounds: (idle: "pig_idle", hurt: "pig_hurt", death: "pig_death"),
-        generated_sounds: [
-            (name: "pig_idle", wave: Square, from: 280.0, to: 230.0, duration: 0.25, attack: 0.02, volume: 0.4, vibrato: (28.0, 0.15)),
-            (name: "pig_hurt", wave: Square, from: 520.0, to: 330.0, duration: 0.22, attack: 0.01, volume: 0.5, vibrato: (35.0, 0.1)),
-            (name: "pig_death", wave: Square, from: 400.0, to: 140.0, duration: 0.6, attack: 0.01, volume: 0.5, vibrato: (20.0, 0.15)),
-        ],
+        sounds: (idle: "pig_idle", hurt: "pig_hurt", death: "pig_hurt"),
         kind: EntityType((size: (0.9, 0.9),
         model: [
             (name: "body", pivot: (0, 10, 0), boxes: [((-5, 6, -8), (5, 14, 8), "pig_skin")]),
@@ -304,13 +258,7 @@
     // Plus lent que le joueur (5 m/s) : on peut le fuir. Il ne brûle pas
     // au soleil (reporté, #72) : apparu la nuit, il reste le jour.
     (identifier: "core:zombie",
-        sounds: (idle: "zombie_idle", hurt: "zombie_hurt", death: "zombie_death", hit: "zombie_hit"),
-        generated_sounds: [
-            (name: "zombie_idle", wave: Saw, from: 120.0, to: 85.0, duration: 1.0, attack: 0.25, volume: 0.6, vibrato: (5.0, 0.06)),
-            (name: "zombie_hurt", wave: Saw, from: 240.0, to: 160.0, duration: 0.3, attack: 0.02, volume: 0.6),
-            (name: "zombie_death", wave: Saw, from: 180.0, to: 55.0, duration: 1.0, attack: 0.05, volume: 0.6, vibrato: (4.0, 0.1)),
-            (name: "zombie_hit", wave: Noise, from: 500.0, to: 120.0, duration: 0.12, volume: 0.9, seed: 9),
-        ],
+        sounds: (idle: "zombie_idle", hurt: "zombie_hurt", death: "zombie_death", hit: "punch"),
         kind: EntityType((size: (0.6, 1.9),
         model: [
             (name: "body", pivot: (0, 12, 0), boxes: [((-4, 12, -2), (4, 22, 2), "zombie_shirt")]),
@@ -367,9 +315,6 @@
     // item ; l'icône d'inventaire est calculée par le moteur.
     (identifier: "core:bread",
         sounds: (eat: "eat"),
-        generated_sounds: [
-            (name: "eat", wave: Noise, from: 2500.0, to: 900.0, duration: 0.12, volume: 0.6, seed: 10),
-        ],
         kind: Item, eaten: [("hunger", 300.0)],
         model: [((-5, 0, -3), (5, 4, 3), "bread_crust")],
         generated_textures: [(name: "bread_crust", pattern: Spots, color: (0.78, 0.55, 0.28), noise: 0.25, seed: 18)],
@@ -387,9 +332,6 @@
         ]),
     (identifier: "core:sword",
         sounds: (hit: "swish"),
-        generated_sounds: [
-            (name: "swish", wave: Noise, from: 6000.0, to: 1500.0, duration: 0.12, attack: 0.04, volume: 0.5, seed: 11),
-        ],
         kind: Item, hit: (change: [("health", -5.0)], push: 5.0),
         model: [
             ((0, 0, 0), (1, 4, 1), "sword_handle"),

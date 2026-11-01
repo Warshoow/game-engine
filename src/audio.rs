@@ -104,10 +104,10 @@ pub fn load_ambience(save: &Save, survival: &voxel_core::survival::Survival) -> 
     text.map_or(Ok(Ambience::default()), |t| Ambience::from_ron(&t, survival))
 }
 
-/// Les sons prêts à jouer, par nom. Retirée au rechargement du contenu
-/// (touche R) : [`build_sounds`] la refait.
+/// Les sons prêts à jouer, par nom, avec leurs variantes. Retirée au
+/// rechargement du contenu (touche R) : [`build_sounds`] la refait.
 #[derive(Resource, Default)]
-pub struct Sounds(HashMap<String, Handle<AudioSource>>);
+pub struct Sounds(HashMap<String, Vec<Handle<AudioSource>>>);
 
 /// Un son lancé par [`play_sounds`] (pour en compter le nombre).
 #[derive(Component)]
@@ -117,7 +117,36 @@ struct Playing;
 #[derive(Component)]
 struct AmbientLoop(usize);
 
-/// Calcule les sons calculés, prend les octets des fichiers.
+/// Les octets de chaque son par nom, une ligne par variante : sons
+/// calculés (en WAV), fichiers gardés par le registre, et OGG cités par la
+/// seule ambiance, lus dans `dir` (pas gardés dans la save, §3.10).
+fn sound_bytes(registry: &Registry, ambience: &Ambience, dir: &std::path::Path) -> HashMap<String, Vec<Vec<u8>>> {
+    let mut bytes: HashMap<String, Vec<Vec<u8>>> = HashMap::new();
+    let generated = registry.iter().flat_map(|(_, e)| &e.generated_sounds).chain(&ambience.generated_sounds);
+    for def in generated {
+        // Bornes vérifiées au chargement : une erreur ici n'arrive pas.
+        match soundgen::render(def) {
+            Ok(samples) => bytes.entry(def.name.clone()).or_default().push(soundgen::wav(&samples)),
+            Err(e) => warn!("son {} : {e}", def.name),
+        }
+    }
+    for file in registry.sound_files() {
+        bytes.entry(file.name.clone()).or_default().push(file.bytes.clone());
+    }
+    for l in &ambience.loops {
+        if bytes.contains_key(&l.sound) {
+            continue;
+        }
+        let path = dir.join(format!("{}.ogg", l.sound));
+        match std::fs::read(&path) {
+            Ok(file) => bytes.entry(l.sound.clone()).or_default().push(file),
+            Err(e) => warn!("ambiance : {} : {e}", path.display()),
+        }
+    }
+    bytes
+}
+
+/// Prépare les sons pour le lecteur.
 fn build_sounds(
     mut commands: Commands,
     sounds: Option<Res<Sounds>>,
@@ -129,34 +158,9 @@ fn build_sounds(
     if sounds.is_some() {
         return;
     }
-    let mut bytes: HashMap<String, Vec<u8>> = HashMap::new();
-    let registry: &Registry = &game.world.registry;
-    let generated = registry.iter().flat_map(|(_, e)| &e.generated_sounds).chain(&ambience.0.generated_sounds);
-    for def in generated {
-        // Bornes vérifiées au chargement : une erreur ici n'arrive pas.
-        match soundgen::render(def) {
-            Ok(samples) => bytes.insert(def.name.clone(), soundgen::wav(&samples)),
-            Err(e) => {
-                warn!("son {} : {e}", def.name);
-                continue;
-            }
-        };
-    }
-    for file in registry.sound_files() {
-        bytes.insert(file.name.clone(), file.bytes.clone());
-    }
-    // Un OGG cité par l'ambiance seule (pas gardé dans la save, §3.10).
-    for l in &ambience.0.loops {
-        if bytes.contains_key(&l.sound) {
-            continue;
-        }
-        let path = assets_dir().join(format!("sounds/{}.ogg", l.sound));
-        match std::fs::read(&path) {
-            Ok(file) => _ = bytes.insert(l.sound.clone(), file),
-            Err(e) => warn!("ambiance : {} : {e}", path.display()),
-        }
-    }
-    let map = bytes.into_iter().map(|(name, b)| (name, assets.add(AudioSource { bytes: Arc::from(b) }))).collect();
+    let bytes = sound_bytes(&game.world.registry, &ambience.0, &assets_dir().join("sounds"));
+    let mut add = |b: Vec<u8>| assets.add(AudioSource { bytes: Arc::from(b) });
+    let map = bytes.into_iter().map(|(name, all)| (name, all.into_iter().map(&mut add).collect())).collect();
     // Les boucles tiennent les anciens sons : à refaire.
     loops.iter().for_each(|e| commands.entity(e).despawn());
     commands.insert_resource(Sounds(map));
@@ -177,7 +181,7 @@ fn play_sounds(
         if count >= MAX_PLAYING {
             break;
         }
-        let Some(handle) = sounds.0.get(&request.name) else { continue };
+        let Some(variants) = sounds.0.get(&request.name).filter(|v| !v.is_empty()) else { continue };
         if let (Some(at), Some(ear)) = (request.at, ear)
             && at.distance(ear) > MAX_DISTANCE_M
         {
@@ -189,6 +193,7 @@ fn play_sounds(
         *pitch ^= *pitch >> 17;
         *pitch ^= *pitch << 5;
         let speed = 0.92 + 0.16 * (*pitch % 1000) as f32 / 1000.0;
+        let handle = &variants[(*pitch / 1000) as usize % variants.len()];
         let settings = PlaybackSettings::DESPAWN.with_speed(speed).with_spatial(request.at.is_some());
         commands.spawn((
             AudioPlayer(handle.clone()),
@@ -260,7 +265,7 @@ fn ambience(
 ) {
     if loops.is_empty() {
         for (i, l) in rules.0.loops.iter().enumerate() {
-            if let Some(handle) = sounds.0.get(&l.sound) {
+            if let Some(handle) = sounds.0.get(&l.sound).and_then(|v| v.first()) {
                 let settings = PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0));
                 commands.spawn((AudioPlayer(handle.clone()), settings, AmbientLoop(i)));
             }
@@ -290,18 +295,35 @@ mod tests {
 
     #[test]
     fn every_shipped_sound_decodes_in_the_game_player() {
-        // Le lecteur de Bevy reconnaît nos WAV (feature `wav`) : sinon il
-        // panique au premier son joué, ce qu'aucun test du cœur ne voit.
+        // Le lecteur de Bevy décode chaque son livré (OGG des packs, WAV
+        // des sons calculés) : sinon il panique au premier son joué, ce
+        // qu'aucun test du cœur ne voit.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/sounds");
         let mut registry = Registry::from_ron(include_str!("../assets/content/core.ron")).unwrap();
-        registry.load_sounds(std::path::Path::new("/nonexistent")).unwrap();
+        registry.load_sounds(&dir).unwrap();
         let survival = voxel_core::survival::Survival::from_ron(include_str!("../assets/content/survival.ron")).unwrap();
         let ambience = Ambience::from_ron(include_str!("../assets/content/ambience.ron"), &survival).unwrap();
-        let defs: Vec<_> = registry.iter().flat_map(|(_, e)| &e.generated_sounds).chain(&ambience.generated_sounds).collect();
-        assert!(defs.len() > 20);
-        for def in defs {
-            let samples = soundgen::render(def).unwrap();
-            let source = AudioSource { bytes: Arc::from(soundgen::wav(&samples)) };
-            assert_eq!(source.decoder().count(), samples.len(), "{}", def.name);
+        let bytes = sound_bytes(&registry, &ambience, &dir);
+        for l in &ambience.loops {
+            assert!(bytes.contains_key(&l.sound), "ambiance : {}", l.sound);
         }
+        let mut count = 0;
+        for (name, variants) in bytes {
+            for b in variants {
+                let source = AudioSource { bytes: Arc::from(b) };
+                assert!(source.decoder().take(1000).count() == 1000, "{name}");
+                count += 1;
+            }
+        }
+        assert!(count > 60, "{count}");
+    }
+
+    #[test]
+    fn a_computed_sound_decodes_to_its_samples() {
+        let text = r#"(generated_sounds: [(name: "s", wave: Noise, from: 900.0, duration: 0.2)])"#;
+        let ambience = Ambience::from_ron(text, &Default::default()).unwrap();
+        let samples = soundgen::render(&ambience.generated_sounds[0]).unwrap();
+        let source = AudioSource { bytes: Arc::from(soundgen::wav(&samples)) };
+        assert_eq!(source.decoder().count(), samples.len());
     }
 }
