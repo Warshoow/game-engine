@@ -184,8 +184,11 @@ WSL le rendu est logiciel et rame — normal.
 - **Sons** (#37, `voxel_core::soundgen`, `voxel_core::ambience`,
   `src/audio.rs`) : `sounds` d'une entrée (un nom par moment) et
   `generated_sounds` (sons calculés, nom global comme une texture) ; un
-  nom sans définition = un OGG de `assets/sounds/`, dont le registre
-  garde les octets (`sound_files`, dans la save). Un système qui veut un
+  nom sans définition = un OGG de `assets/sounds/` (`<nom>.ogg` ou
+  variantes `<nom>_1.ogg`…), dont le registre garde les octets
+  (`sound_files`, une ligne par variante, dans la save : `registry.ron`
+  passe de 150 Kio à 3,8 Mio, octets écrits en décimal). Sources et
+  licence (CC0) : `assets/sounds/CREDITS.md`. Un système qui veut un
   son écrit un message `PlaySound` par `Commands` (`play_entry_sound`
   pour le son d'une entrée) ; `play_sounds` le joue, 32 au plus. La
   ressource `Sounds` (handles par nom) est **retirée au rechargement**
@@ -193,8 +196,9 @@ WSL le rendu est logiciel et rame — normal.
   d'ambiance. `ambience.ron` suit `survival.ron` (fichier du jeu, copie
   dans la save) ; ses conditions passent par `Vitals::hold`. `Action`
   n'est plus `Copy` (`Action::Sound(String)`). Bevy a la feature `wav` :
-  les sons calculés sont joués comme des WAV (test
-  `every_shipped_sound_decodes_in_the_game_player`). Sous WSL, pas de
+  les sons calculés sont joués comme des WAV ; le test
+  `every_shipped_sound_decodes_in_the_game_player` décode chaque fichier
+  livré avec le lecteur de Bevy. Sous WSL, pas de
   sortie son : écouter sous Windows.
 - **Liquides** (#28) : le voxel reste l'ID du liquide, son niveau est dans
   `VoxelWorld::levels` (absent = source, `Some(0)` = chute, sinon distance
@@ -827,8 +831,10 @@ Détail dans `docs/journal.md`. Tickets GitHub fermés ou à fermer au push.
   ou OGG, `sounds` par entrée (casse, pose, pas, coup, blessé, mort, cri,
   manger), effet `Sound` des règles (lampe, lave), ambiance en boucle sous
   conditions avec la nouvelle condition `SkyLight` (vent, grotte, sous
-  l'eau). `core.ron` n'a que des sons calculés. Rien écouté (pas de son
-  sous WSL) : liste de test Windows dans #75. Reportés dans #74 : son
+  l'eau). D'abord des sons calculés ; Warshow les a trouvés trop « tout
+  premiers jeux vidéo » : `core.ron` utilise maintenant des packs CC0
+  (Kenney, OpenGameArt, BigSoundBank), avec variantes tirées au hasard.
+  Rien écouté (pas de son sous WSL) : liste de test Windows dans #75. Reportés dans #74 : son
   étouffé derrière un mur, écho, musique, réglage du volume, eau qui
   coule, pas des mobs, chute, cri du joueur.
 

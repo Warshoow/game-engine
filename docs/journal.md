@@ -1537,3 +1537,13 @@ de source à nous : un seul chemin de lecture pour les deux sortes de son.
 Rien n'a été écouté : WSL n'a pas de sortie son. Un test vérifie que le
 lecteur de Bevy décode chaque son livré, le reste se juge à l'oreille
 sous Windows (#75).
+
+Le jour même, Warshow a trouvé les sons calculés trop « bruitage des
+tout premiers jeux vidéo ». `core.ron` est passé à des packs libres
+(CC0) : Kenney pour les chocs et les pas, OpenGameArt et BigSoundBank
+pour les mobs, manger et l'ambiance. Un son unique répété (un pas) sonne
+mécanique : un nom peut maintenant avoir des variantes (`<nom>_1.ogg`,
+`<nom>_2.ogg`…), une tirée au hasard, comme dans Minecraft. Les sons
+calculés restent pour le contenu qu'écrit une IA. Le prix : les octets
+des fichiers vont dans la save, et `registry.ron` passe de 150 Kio à
+3,8 Mio.
