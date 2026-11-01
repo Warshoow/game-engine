@@ -9,7 +9,8 @@ edition = "2024"
 
 [dependencies]
 voxel_core = { path = "crates/voxel_core" }
-bevy = "0.19"
+# `wav` : les sons calculés (#37) sont joués comme des fichiers WAV.
+bevy = { version = "0.19", features = ["wav"] }
 
 [features]
 # `cargo run` de tous les jours = linking dynamique (itération rapide).

@@ -70,6 +70,9 @@ pub enum Effect {
     /// entrées d'une recette faite sur ce bloc, le produit tombe ; sinon les
     /// items posés sont rendus. Dans les deux cas le bloc est vidé.
     Craft,
+    /// Joue ce son à la position du bloc (#37) : un nom de son, pas un
+    /// identifier.
+    Sound(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -90,19 +93,28 @@ impl Rule {
         });
         let effects = self.then.iter().filter_map(|e| match e {
             Effect::ReplaceSelf(id) | Effect::Drop(id) => Some(id),
-            Effect::StoreHeld | Effect::Craft => None,
+            Effect::StoreHeld | Effect::Craft | Effect::Sound(_) => None,
         });
         conditions.chain(effects)
+    }
+
+    /// Les noms de sons que joue la règle (#37).
+    pub fn sounds(&self) -> impl Iterator<Item = &String> {
+        self.then.iter().filter_map(|e| match e {
+            Effect::Sound(name) => Some(name),
+            _ => None,
+        })
     }
 }
 
 /// Ce qu'une règle demande au monde, identifiers résolus.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     SetSelf(ContentId),
     Drop(ContentId),
     StoreHeld,
     Craft,
+    Sound(String),
 }
 
 /// Contexte d'évaluation : ce que les conditions peuvent interroger.
@@ -182,6 +194,7 @@ fn fire(registry: &Registry, i: usize, r: &Rule, ctx: Context) -> Vec<Action> {
             Effect::Drop(s) => id(s).map(Action::Drop),
             Effect::StoreHeld => Some(Action::StoreHeld),
             Effect::Craft => Some(Action::Craft),
+            Effect::Sound(name) => Some(Action::Sound(name.clone())),
         })
         .collect()
 }

@@ -134,6 +134,8 @@ pub fn spawn_player(mut commands: Commands, game: Res<GameWorld>, rules: Res<Sur
             parent.spawn((
                 PlayerCamera,
                 Camera3d::default(),
+                // Les oreilles (#37) : les sons placés dans le monde.
+                SpatialListener::new(crate::audio::EAR_GAP_M),
                 Transform::from_xyz(0.0, EYE_HEIGHT_M, 0.0),
             ));
         });

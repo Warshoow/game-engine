@@ -2,6 +2,7 @@
 //! `voxel_core` (testable headless) ; ici on ne fait que brancher :
 //! registre → worldgen → mesher → entités Bevy, et le contrôleur joueur.
 
+mod audio;
 mod console;
 mod content;
 mod effects;
@@ -191,6 +192,7 @@ fn main() {
         }))
         .add_plugins((
             player::PlayerPlugin,
+            audio::AudioPlugin,
             effects::EffectsPlugin,
             sky::SkyPlugin,
             FrameTimeDiagnosticsPlugin::default(),
@@ -347,6 +349,8 @@ fn setup_world(
     for name in rules.unknown_gauges(&registry) {
         warn!("jauge « {name} » citée par le contenu mais absente de survival.ron : ignorée");
     }
+    // Ambiance sonore (#37) : même chemin ; ses conditions citent les jauges.
+    let ambience = audio::load_ambience(&save, &rules).unwrap_or_else(|e| panic!("ambiance invalide : {e}"));
     let air = generator.terrain.air;
 
     // --- Le monde démarre VIDE : c'est le streaming (Update) qui génère et
@@ -370,6 +374,7 @@ fn setup_world(
 
     commands.insert_resource(sky::WorldSky(sky));
     commands.insert_resource(survival::SurvivalRules(rules));
+    commands.insert_resource(audio::AmbienceRules(ambience));
     commands.insert_resource(save::ChunkWriter::new(save.clone()));
     commands.insert_resource(save::WorldSave(save));
     commands.insert_resource(GameWorld {

@@ -1,5 +1,6 @@
-//! Contenu du jeu : `assets/content/core.ron` et `assets/textures/`, lus au
-//! démarrage et **relus en cours de partie** (touche R, #17).
+//! Contenu du jeu : `assets/content/core.ron`, `assets/textures/` et
+//! `assets/sounds/`, lus au démarrage et **relus en cours de partie**
+//! (touche R, #17).
 //!
 //! Recharger = le même chemin que charger une save (§3.10) : le contenu est
 //! fusionné dans le registre courant par identifier. Les IDs ne bougent
@@ -27,6 +28,7 @@ pub fn load(mut base: Registry) -> Result<Registry, String> {
     let content = Registry::from_ron(&text).map_err(|e| format!("{} : {e}", path.display()))?;
     base.merge(content).map_err(|e| e.to_string())?;
     base.load_textures(&assets_dir().join("textures")).map_err(|e| e.to_string())?;
+    base.load_sounds(&assets_dir().join("sounds")).map_err(|e| e.to_string())?;
     Ok(base)
 }
 
@@ -97,5 +99,7 @@ pub fn apply_content(
     commands.insert_resource(crate::ui::icons(&game.world.registry, &mut images));
     visuals.iter_mut().for_each(|mut v| v.set_changed());
     inventory.set_changed();
+    // Sons (#37) : refaits par `audio::build_sounds`.
+    commands.remove_resource::<crate::audio::Sounds>();
     status.0 = format!("contenu rechargé ({} entrées)", game.world.registry.iter().count());
 }

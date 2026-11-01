@@ -1,0 +1,22 @@
+// Ambiance sonore (#37, design doc §3.10). Chaque boucle joue tant que
+// toutes ses conditions sont vraies pour le joueur, et s'efface en douceur
+// sinon. Conditions : celles de survival.ron (HeadInLiquid, Below(m),
+// Gauge(nom, (min, max)), Daylight((min, max)), Not(condition)) et
+// SkyLight((min, max)), la lumière du ciel à la tête : 1 sous le ciel
+// ouvert, 0 au fond d'une grotte.
+//
+// `sound` : un son calculé déclaré ici (ou dans core.ron), sinon un OGG de
+// `assets/sounds/`. Un son de boucle garde `release: 0.0` (volume plein
+// jusqu'au bout) ; `attack` et `release` courts évitent un clic au raccord.
+(
+    generated_sounds: [
+        (name: "wind", wave: Noise, from: 350.0, duration: 8.0, attack: 0.03, release: 0.03, seed: 1),
+        (name: "cave", wave: Noise, from: 90.0, duration: 8.0, attack: 0.03, release: 0.03, seed: 2),
+        (name: "underwater", wave: Noise, from: 250.0, duration: 8.0, attack: 0.03, release: 0.03, seed: 3),
+    ],
+    loops: [
+        (sound: "wind", when: [SkyLight((0.6, 1.0)), Not(HeadInLiquid)], volume: 0.2),
+        (sound: "cave", when: [SkyLight((0.0, 0.05)), Not(HeadInLiquid)], volume: 0.35),
+        (sound: "underwater", when: [HeadInLiquid], volume: 0.4),
+    ],
+)

@@ -128,6 +128,8 @@ impl Behavior {
 pub struct Strike {
     pub hit: Hit,
     pub from: [f32; 3],
+    /// L'entrée du mob qui frappe (son son `hit`, #37).
+    pub by: ContentId,
 }
 
 /// Ce que le mob voit du joueur.
@@ -457,7 +459,7 @@ pub fn step_all(world: &VoxelWorld, mobs: &mut [&mut Mob], player: Option<&Playe
         let (wish, hit) = mob.think(data, player, world, seed, daylight, tick);
         *speed = wish;
         if let Some(hit) = hit {
-            strikes.push(Strike { hit: hit.clone(), from: mob.body.feet });
+            strikes.push(Strike { hit: hit.clone(), from: mob.body.feet, by: mob.content });
         }
     }
     // Les recherches de chemin avancent tour à tour à partir de `turn`,

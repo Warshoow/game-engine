@@ -5,6 +5,7 @@
 //! - Le registre est append-only, world-owned, à kinds unifiés (§3.1).
 //! - Voxel-space ≠ world-space : le monde vit en mètres (§2).
 
+pub mod ambience;
 pub mod chunk;
 pub mod crafting;
 pub mod generate;
@@ -22,6 +23,7 @@ pub mod rules;
 pub mod save;
 pub mod shape;
 pub mod sky;
+pub mod soundgen;
 pub mod spawn;
 pub mod survival;
 pub mod texgen;

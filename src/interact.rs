@@ -43,6 +43,7 @@ use voxel_core::world::{neighbors, VoxelWorld, MAX_UPDATES_PER_TICK, TICKS_PER_S
 
 use crate::player::{CursorCaptured, Player, PLAYER_HEIGHT_M, PLAYER_WIDTH_M, PlayerCamera};
 use crate::inventory::Inventory;
+use crate::audio::{play_entry_sound, PlaySound};
 use crate::entities::{self, Mob};
 use crate::items::{DroppedItem, ItemVisual, StorageChanged};
 use crate::survival::{PlayerVitals, SurvivalRules};
@@ -150,13 +151,18 @@ pub fn interact(
             && let Some(data) = registry.get(mob.content).and_then(|e| e.entity())
         {
             mob.hit(data, hit, from);
+            let at = Some(Vec3::from_array(mob.body.feet) + Vec3::Y * data.size[1] / 2.0);
+            play_entry_sound(&mut commands, registry, mob.content, |s| &s.hurt, at);
+            if let Some(held) = holding {
+                play_entry_sound(&mut commands, registry, held, |s| &s.hit, at);
+            }
         }
         return;
     }
     // Manger (#33) : sans rien viser, une entrée à `eaten` (bloc compris).
     let Some(hit) = aim(&game.world, cam) else {
         if right_click {
-            eat(&game, &rules, &mut vitals, &mut inventory, holding);
+            eat(&mut commands, &game, &rules, &mut vitals, &mut inventory, holding);
         }
         return;
     };
@@ -178,6 +184,8 @@ pub fn interact(
         if !edit.set(hit.voxel, air) {
             return;
         }
+        let at = Some(center(edit.game, hit.voxel));
+        play_entry_sound(edit.commands, &edit.game.world.registry, broken, |s| &s.r#break, at);
         for drop in edit.game.world.registry.drops(broken) {
             edit.drop(hit.voxel, drop);
         }
@@ -202,7 +210,7 @@ pub fn interact(
     // bloc à `eaten` se pose, il se mange en ne visant rien.
     if holding.and_then(|id| edit.game.world.registry.get(id)).is_some_and(|e| e.block().is_none() && !e.eaten.is_empty()) {
         if let Some(inventory) = edit.inventory.as_deref_mut() {
-            eat(edit.game, &rules, &mut vitals, inventory, holding);
+            eat(edit.commands, edit.game, &rules, &mut vitals, inventory, holding);
         }
         return;
     }
@@ -267,6 +275,8 @@ pub fn interact(
             edit.game.world.set_rotation(target, rotation);
         }
         edit.inventory.as_deref_mut().map(Inventory::take_selected);
+        let at = Some(center(edit.game, target));
+        play_entry_sound(edit.commands, &edit.game.world.registry, held, |s| &s.place, at);
         let ctx = context(edit.game, holding, now, target);
         let actions = rules::actions(&edit.game.world.registry, held, Hook::Placed, ctx);
         edit.apply(target, &actions);
@@ -275,12 +285,26 @@ pub fn interact(
 
 /// Mange `holding` s'il déclare `eaten` et qu'une jauge en change : il
 /// quitte l'inventaire.
-fn eat(game: &GameWorld, rules: &SurvivalRules, vitals: &mut Query<&mut PlayerVitals>, inventory: &mut Inventory, holding: Option<ContentId>) {
-    let Some(entry) = holding.and_then(|id| game.world.registry.get(id)) else { return };
+fn eat(
+    commands: &mut Commands,
+    game: &GameWorld,
+    rules: &SurvivalRules,
+    vitals: &mut Query<&mut PlayerVitals>,
+    inventory: &mut Inventory,
+    holding: Option<ContentId>,
+) {
+    let Some(id) = holding else { return };
+    let Some(entry) = game.world.registry.get(id) else { return };
     let Ok(mut vitals) = vitals.single_mut() else { return };
     if !entry.eaten.is_empty() && vitals.0.apply(&rules.0, &entry.eaten) {
         inventory.take_selected();
+        play_entry_sound(commands, &game.world.registry, id, |s| &s.eat, None);
     }
+}
+
+/// Le centre du voxel `voxel`, en mètres.
+fn center(game: &GameWorld, voxel: [i64; 3]) -> Vec3 {
+    (Vec3::from_array(voxel.map(|v| v as f32)) + 0.5) / game.world.voxels_per_meter()
 }
 
 /// Ce que les conditions d'une règle peuvent lire, pour le bloc `voxel` au
@@ -349,8 +373,8 @@ impl Edit<'_, '_, '_> {
     /// Applique les actions d'une règle au bloc `voxel`. Un `SetSelf` ne
     /// redéclenche aucun hook (pas de cascade de règles).
     fn apply(&mut self, voxel: [i64; 3], actions: &[Action]) {
-        for &action in actions {
-            match action {
+        for action in actions {
+            match *action {
                 Action::SetSelf(id) => {
                     self.set(voxel, id);
                 }
@@ -373,6 +397,9 @@ impl Edit<'_, '_, '_> {
                         None => items.into_iter().for_each(|id| self.drop(voxel, id)),
                     }
                     self.storage.0.insert(voxel);
+                }
+                Action::Sound(ref name) => {
+                    self.commands.write_message(PlaySound::at(name, center(self.game, voxel)));
                 }
             }
         }

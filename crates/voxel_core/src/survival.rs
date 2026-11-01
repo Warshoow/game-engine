@@ -82,6 +82,9 @@ pub enum Condition {
     /// La force du jour (dans [0, 1], voir `Sky::daylight`) dans cette plage.
     Daylight([f32; 2]),
     Not(Box<Condition>),
+    /// La lumière du ciel à la tête (dans [0, 1] : 1 sous le ciel ouvert,
+    /// 0 au fond d'une grotte) dans cette plage (#37).
+    SkyLight([f32; 2]),
 }
 
 /// La chute retire `per_m` par mètre au-delà de `safe` à la jauge nommée.
@@ -145,6 +148,33 @@ impl Survival {
         self.gauges.iter().position(|g| g.name == name)
     }
 
+    /// Ce qui cloche dans des conditions (jauge inconnue, plage à
+    /// l'envers), s'il y a quelque chose. Sert aux règles et à l'ambiance.
+    pub fn invalid_conditions(&self, when: &[Condition]) -> Option<String> {
+        let range = |r: [f32; 2]| r[0] <= r[1]; // faux aussi pour NaN
+        let mut conditions: Vec<&Condition> = when.iter().collect();
+        while let Some(c) = conditions.pop() {
+            let bad = match c {
+                Condition::HeadInLiquid => None,
+                Condition::Below(m) => (!m.is_finite()).then(|| format!("Below({m})")),
+                Condition::Gauge(name, r) => match self.index(name) {
+                    None => Some(format!("jauge inconnue : « {name} »")),
+                    Some(_) => (!range(*r)).then(|| format!("{name} : plage {r:?}")),
+                },
+                Condition::Daylight(r) => (!range(*r)).then(|| format!("Daylight : plage {r:?}")),
+                Condition::SkyLight(r) => (!range(*r)).then(|| format!("SkyLight : plage {r:?}")),
+                Condition::Not(inner) => {
+                    conditions.push(inner);
+                    None
+                }
+            };
+            if bad.is_some() {
+                return bad;
+            }
+        }
+        None
+    }
+
     pub(crate) fn invalid(&self) -> Option<String> {
         if self.gauges.len() > MAX_GAUGES || self.rules.len() > MAX_RULES {
             return Some(format!("{MAX_GAUGES} jauges et {MAX_RULES} règles au plus"));
@@ -158,7 +188,6 @@ impl Survival {
             }
         }
         let known = |name: &String| self.index(name).map(|_| ()).ok_or(format!("jauge inconnue : « {name} »"));
-        let range = |r: [f32; 2]| r[0] <= r[1]; // faux aussi pour NaN
         for rule in &self.rules {
             if rule.when.len() > MAX_PER_RULE || rule.change.len() > MAX_PER_RULE {
                 return Some(format!("{MAX_PER_RULE} conditions et variations par règle au plus"));
@@ -171,21 +200,8 @@ impl Survival {
                     return Some(format!("{name} : variation {rate} non finie"));
                 }
             }
-            let mut conditions: Vec<&Condition> = rule.when.iter().collect();
-            while let Some(c) = conditions.pop() {
-                let bad = match c {
-                    Condition::HeadInLiquid => None,
-                    Condition::Below(m) => (!m.is_finite()).then(|| format!("Below({m})")),
-                    Condition::Gauge(name, r) => known(name).err().or((!range(*r)).then(|| format!("{name} : plage {r:?}"))),
-                    Condition::Daylight(r) => (!range(*r)).then(|| format!("Daylight : plage {r:?}")),
-                    Condition::Not(inner) => {
-                        conditions.push(inner);
-                        None
-                    }
-                };
-                if bad.is_some() {
-                    return bad;
-                }
+            if let Some(reason) = self.invalid_conditions(&rule.when) {
+                return Some(reason);
             }
         }
         if let Some(f) = &self.fall {
@@ -325,7 +341,7 @@ impl Vitals {
     /// Toutes les conditions de `when` sont vraies pour ce corps (`Attack`
     /// d'un mob, #72), comme pour une règle de jauge.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn hold(&self, when: &[Condition], survival: &Survival, world: &VoxelWorld, body: &Body, eyes_m: f32, daylight: f32) -> bool {
+    pub fn hold(&self, when: &[Condition], survival: &Survival, world: &VoxelWorld, body: &Body, eyes_m: f32, daylight: f32) -> bool {
         let senses = Senses::of(world, body, eyes_m, daylight);
         when.iter().all(|c| senses.holds(c, survival, &self.values))
     }
@@ -354,13 +370,15 @@ struct Senses {
     head_in_liquid: bool,
     feet_y: f32,
     daylight: f32,
+    sky: f32,
 }
 
 impl Senses {
     fn of(world: &VoxelWorld, body: &Body, eyes_m: f32, daylight: f32) -> Self {
         let v = world.voxel_at_m([body.feet[0], body.feet[1] + eyes_m, body.feet[2]]);
         let head_in_liquid = world.voxel(v).and_then(|id| world.liquid(id)).is_some();
-        Self { head_in_liquid, feet_y: body.feet[1], daylight }
+        let sky = f32::from(world.light_at(v)[0]) / f32::from(world.full_light());
+        Self { head_in_liquid, feet_y: body.feet[1], daylight, sky }
     }
 
     fn holds(&self, c: &Condition, survival: &Survival, values: &[f32]) -> bool {
@@ -371,6 +389,7 @@ impl Senses {
             Condition::Gauge(name, r) => survival.index(name).is_some_and(|i| within(values[i], *r)),
             Condition::Daylight(r) => within(self.daylight, *r),
             Condition::Not(inner) => !self.holds(inner, survival, values),
+            Condition::SkyLight(r) => within(self.sky, *r),
         }
     }
 }
@@ -518,6 +537,24 @@ mod tests {
         live(&s, &w, &mut body, &mut vitals, 2.0);
         let health = vitals.get(&s, "health").unwrap();
         assert!((health - 18.0).abs() < 0.1, "1 s sans souffle à 2/s : {health}");
+    }
+
+    #[test]
+    fn sky_light_tells_open_air_from_a_closed_cave() {
+        let (s, mut w) = (survival(), world());
+        let air = w.registry.lookup("t:air").unwrap();
+        // Une poche d'air fermée dans la pierre, les yeux dedans.
+        w.set_voxel([4, 1, 4], air);
+        w.set_voxel([4, 2, 4], air);
+        w.relight();
+        let vitals = Vitals::new(&s);
+        let cave = [Condition::SkyLight([0.0, 0.1])];
+        let open = [Condition::SkyLight([0.9, 1.0])];
+        let inside = Body::at([4.5, 1.0, 4.5]);
+        let outside = Body::at([4.5, 4.0, 4.5]);
+        assert!(vitals.hold(&cave, &s, &w, &inside, EYES, 1.0) && !vitals.hold(&open, &s, &w, &inside, EYES, 1.0));
+        assert!(vitals.hold(&open, &s, &w, &outside, EYES, 1.0) && !vitals.hold(&cave, &s, &w, &outside, EYES, 1.0));
+        assert!(s.invalid_conditions(&[Condition::SkyLight([1.0, 0.0])]).is_some());
     }
 
     #[test]

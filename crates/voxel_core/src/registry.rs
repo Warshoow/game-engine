@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::{invalid_item_look, EntityData, ModelBox};
 use crate::rules::Rule;
 use crate::shape::{Cuboid, Orient, MAX_BOXES};
+use crate::soundgen::GeneratedSound;
 use crate::survival::Hit;
 use crate::texgen::{self, GeneratedTexture};
 
@@ -225,6 +226,60 @@ pub struct ContentEntry {
     /// Textures calculées citées par `model` (#44). Réservé aux `Item`.
     #[serde(default)]
     pub generated_textures: Vec<GeneratedTexture>,
+    /// Le son de chaque moment que le moteur connaît (#37).
+    #[serde(default)]
+    pub sounds: Sounds,
+    /// Sons calculés (#37), cités par leur nom dans `sounds` de n'importe
+    /// quelle entrée, l'effet `Sound` d'une règle ou l'ambiance.
+    #[serde(default)]
+    pub generated_sounds: Vec<GeneratedSound>,
+}
+
+/// Un nom de son par moment (#37), tous optionnels. Un nom désigne un son
+/// calculé (`generated_sounds`) ou un OGG de `assets/sounds/`. Moments
+/// ajoutés à la fin, comme le vocabulaire (§3.6).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct Sounds {
+    /// Bloc cassé par le joueur.
+    #[serde(default)]
+    pub r#break: Option<String>,
+    /// Bloc posé.
+    #[serde(default)]
+    pub place: Option<String>,
+    /// Le joueur marche dessus.
+    #[serde(default)]
+    pub step: Option<String>,
+    /// Elle frappe : un mob qui attaque, un item tenu qui touche un mob.
+    #[serde(default)]
+    pub hit: Option<String>,
+    /// Mob touché.
+    #[serde(default)]
+    pub hurt: Option<String>,
+    /// Mob mort.
+    #[serde(default)]
+    pub death: Option<String>,
+    /// Mob, de temps en temps.
+    #[serde(default)]
+    pub idle: Option<String>,
+    /// Mangée.
+    #[serde(default)]
+    pub eat: Option<String>,
+}
+
+impl Sounds {
+    pub fn names(&self) -> impl Iterator<Item = &String> {
+        [&self.r#break, &self.place, &self.step, &self.hit, &self.hurt, &self.death, &self.idle, &self.eat]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// Un son lu dans un fichier : ses octets (OGG) tels quels, gardés dans la
+/// save comme les pixels d'une texture (§3.1).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct SoundFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
 }
 
 impl ContentEntry {
@@ -254,6 +309,8 @@ impl ContentEntry {
             hit: None,
             model: Vec::new(),
             generated_textures: Vec::new(),
+            sounds: Sounds::default(),
+            generated_sounds: Vec::new(),
         }
     }
 
@@ -281,6 +338,9 @@ pub struct Registry {
     /// Textures citées par les blocs ; l'index est la couche du texture
     /// array côté rendu.
     textures: Vec<Texture>,
+    /// Sons lus dans des fichiers (#37) ; les sons calculés n'y sont pas,
+    /// leur définition suffit.
+    sounds: Vec<SoundFile>,
 }
 
 impl Registry {
@@ -303,7 +363,7 @@ impl Registry {
     /// Le registre complet, pixels compris, tel que la save le garde
     /// (§3.10). L'ordre des entrées est celui des IDs.
     pub fn to_snapshot(&self) -> String {
-        let snapshot = SnapshotRef { entries: &self.entries, textures: &self.textures };
+        let snapshot = SnapshotRef { entries: &self.entries, textures: &self.textures, sounds: &self.sounds };
         ron::ser::to_string(&snapshot).expect("le registre se sérialise toujours")
     }
 
@@ -316,6 +376,7 @@ impl Registry {
             registry.register(entry).map_err(LoadError::Registry)?;
         }
         registry.textures = snapshot.textures;
+        registry.sounds = snapshot.sounds;
         registry.validate()?;
         Ok(registry)
     }
@@ -351,6 +412,7 @@ impl Registry {
                 .or(bad_change)
                 .or_else(|| entry.hit.as_ref().and_then(Hit::invalid))
                 .or_else(|| invalid_item_look(entry))
+                .or_else(|| entry.generated_sounds.iter().find_map(|g| g.invalid().map(|r| format!("son {} : {r}", g.name))))
             {
                 return Err(LoadError::Invalid { id: entry.identifier.clone(), reason });
             }
@@ -433,6 +495,53 @@ impl Registry {
         Ok(())
     }
 
+    /// Les noms de sons cités par une entrée (`sounds`, effet `Sound`).
+    fn cited_sounds(&self) -> Vec<&String> {
+        let mut names: Vec<&String> = Vec::new();
+        for (_, e) in self.iter() {
+            let rules = e.block().into_iter().flat_map(|b| b.rules.iter().flat_map(Rule::sounds));
+            for name in e.sounds.names().chain(rules) {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        names
+    }
+
+    /// Le son calculé déclaré sous `name`, s'il y en a un.
+    pub fn generated_sound(&self, name: &str) -> Option<&GeneratedSound> {
+        self.iter().flat_map(|(_, e)| &e.generated_sounds).find(|g| g.name == name)
+    }
+
+    /// Lit dans `dir` l'OGG (`<nom>.ogg`) de chaque son cité qui n'est pas
+    /// calculé, et garde ses octets. Sans fichier, les octets déjà gardés
+    /// (venus d'une save) restent ; sinon erreur.
+    pub fn load_sounds(&mut self, dir: &Path) -> Result<(), LoadError> {
+        let mut sounds = Vec::new();
+        for name in self.cited_sounds() {
+            if self.generated_sound(name).is_some() {
+                continue;
+            }
+            let path = dir.join(format!("{name}.ogg"));
+            let sound = match std::fs::read(&path) {
+                Ok(bytes) => SoundFile { name: name.clone(), bytes },
+                Err(e) => self.sounds.iter().find(|s| &s.name == name).cloned().ok_or_else(|| LoadError::Sound {
+                    name: name.clone(),
+                    reason: format!("{} : {e}", path.display()),
+                })?,
+            };
+            sounds.push(sound);
+        }
+        self.sounds = sounds;
+        Ok(())
+    }
+
+    /// Les sons lus dans des fichiers.
+    pub fn sound_files(&self) -> &[SoundFile] {
+        &self.sounds
+    }
+
     /// Les textures chargées ; l'index est leur couche.
     pub fn textures(&self) -> &[Texture] {
         &self.textures
@@ -502,12 +611,16 @@ impl Registry {
 struct Snapshot {
     entries: Vec<ContentEntry>,
     textures: Vec<Texture>,
+    /// Absent dans une save d'avant #37.
+    #[serde(default)]
+    sounds: Vec<SoundFile>,
 }
 
 #[derive(Serialize)]
 struct SnapshotRef<'a> {
     entries: &'a [ContentEntry],
     textures: &'a [Texture],
+    sounds: &'a [SoundFile],
 }
 
 #[derive(Debug, PartialEq)]
@@ -525,6 +638,8 @@ pub enum LoadError {
     UnknownReference { from: String, to: String },
     /// PNG absent, illisible ou de mauvaise taille.
     Texture { name: String, reason: String },
+    /// Son cité sans définition ni fichier.
+    Sound { name: String, reason: String },
     /// Un réglage hors de ses bornes.
     Invalid { id: String, reason: String },
 }
@@ -540,6 +655,7 @@ impl fmt::Display for LoadError {
                 write!(f, "{from} cite {to}, absent du registre")
             }
             Self::Texture { name, reason } => write!(f, "texture {name} : {reason}"),
+            Self::Sound { name, reason } => write!(f, "son {name} : {reason}"),
             Self::Invalid { id, reason } => write!(f, "{id} : {reason}"),
         }
     }
@@ -623,11 +739,42 @@ mod tests {
     fn shipped_content_file_loads() {
         // Le fichier livré avec le jeu : un RON cassé doit casser les tests,
         // pas le démarrage.
-        let reg = Registry::from_ron(include_str!("../../../assets/content/core.ron")).unwrap();
+        let mut reg = Registry::from_ron(include_str!("../../../assets/content/core.ron")).unwrap();
+        // Tous ses sons sont calculés : aucun fichier à fournir.
+        reg.load_sounds(Path::new("/nonexistent")).unwrap();
+        assert!(reg.sound_files().is_empty());
         let air = reg.lookup("core:air").expect("core:air");
         assert_eq!(air, ContentId(0));
         assert!(!reg.get(air).unwrap().block().unwrap().solid);
         assert!(reg.lookup("core:grass").is_some() && reg.lookup("core:stone").is_some());
+    }
+
+    #[test]
+    fn sounds_are_computed_or_read_from_a_file_kept_in_the_save() {
+        let ron = r#"[(identifier: "t:air", kind: Block((solid: false, color: (0.0, 0.0, 0.0)))),
+            (identifier: "t:stone", kind: Block((solid: true, color: (0.5, 0.5, 0.5),
+                rules: [(on: Used, then: [Sound("click")])])),
+                sounds: (break: "crack", step: "tap"),
+                generated_sounds: [(name: "crack", wave: Noise, from: 2000.0, duration: 0.2)])]"#;
+        let mut reg = Registry::from_ron(ron).unwrap();
+        let dir = std::env::temp_dir().join(format!("voxel_sounds_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // « tap » et « click » ne sont pas calculés : des fichiers manquent.
+        let err = reg.load_sounds(&dir).unwrap_err();
+        assert!(matches!(&err, LoadError::Sound { .. }), "{err}");
+        std::fs::write(dir.join("tap.ogg"), [1, 2]).unwrap();
+        std::fs::write(dir.join("click.ogg"), [3]).unwrap();
+        reg.load_sounds(&dir).unwrap();
+        assert!(reg.generated_sound("crack").is_some());
+        let names: Vec<_> = reg.sound_files().iter().map(|s| (s.name.as_str(), s.bytes.clone())).collect();
+        assert_eq!(names, [("tap", vec![1, 2]), ("click", vec![3])]);
+        // La save garde les octets : relue sans les fichiers, elle a ses sons.
+        let mut again = Registry::from_snapshot(&reg.to_snapshot()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        again.load_sounds(&dir).unwrap();
+        assert_eq!(again.sound_files(), reg.sound_files());
+        // Un son calculé hors de ses bornes est refusé au chargement.
+        assert!(Registry::from_ron(&ron.replace("duration: 0.2", "duration: 60.0")).is_err());
     }
 
     #[test]

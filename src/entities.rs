@@ -10,6 +10,7 @@ use voxel_core::{mob, spawn};
 use voxel_core::model::Motion;
 use voxel_core::registry::ContentId;
 
+use crate::audio::play_entry_sound;
 use crate::inventory::Inventory;
 use crate::items::{DroppedItem, ItemVisual};
 use crate::player::{Player, EYE_HEIGHT_M};
@@ -129,6 +130,8 @@ pub fn simulate_mobs(
         for strike in strikes {
             vitals.0.apply(&rules.0, &strike.hit.change);
             p.knock(strike.from, strike.hit.push);
+            let at = Some(Vec3::from_array(strike.from) + Vec3::Y);
+            play_entry_sound(&mut commands, &world.registry, strike.by, |s| &s.hit, at);
         }
     }
     for (entity, mob) in entities.iter().zip(&list) {
@@ -136,6 +139,7 @@ pub fn simulate_mobs(
             commands.entity(*entity).despawn();
             let [w, h] = world.registry.get(mob.content).and_then(|e| e.entity()).map_or([0.0; 2], |d| d.size);
             let center = Vec3::from_array(mob.body.feet) + Vec3::Y * h.max(w) / 2.0;
+            play_entry_sound(&mut commands, &world.registry, mob.content, |s| &s.death, Some(center));
             for id in world.registry.drops(mob.content) {
                 commands.spawn((DroppedItem::new(id, center), ItemVisual(id)));
             }
