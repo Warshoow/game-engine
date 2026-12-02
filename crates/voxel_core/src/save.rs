@@ -429,6 +429,77 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<(Chunk, ChunkState), String> {
     Ok((chunk, state))
 }
 
+// --- Plusieurs mondes (#42) : un dossier par monde dans `saves/`. ---
+
+/// Les mondes du dossier `saves` : nom du dossier et ses métadonnées (ou
+/// pourquoi elles sont illisibles), triés par nom. Un dossier sans
+/// `world.ron` n'est pas un monde.
+pub fn list_worlds(saves: &Path) -> Vec<(String, Result<WorldMeta, String>)> {
+    let Ok(entries) = fs::read_dir(saves) else { return Vec::new() };
+    let mut worlds: Vec<_> = entries
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            match Save::new(e.path()).read_meta() {
+                Ok(None) => None,
+                Ok(Some(meta)) => Some((name, Ok(meta))),
+                Err(err) => Some((name, Err(err))),
+            }
+        })
+        .collect();
+    worlds.sort_by(|a, b| a.0.cmp(&b.0));
+    worlds
+}
+
+/// Le nom de dossier d'un monde nommé `name` par le joueur : lettres,
+/// chiffres, `-` et `_` gardés, espaces changés en `_`, le reste retiré.
+/// Il ne peut donc jamais sortir de `saves/` (`..`, `/`). Vide : « monde ».
+/// Déjà pris (`taken`) : suffixe `_2`, `_3`…
+pub fn world_folder(name: &str, taken: &[String]) -> String {
+    let mut base: String = name
+        .trim()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('_'),
+            '-' | '_' => Some(c),
+            c if c.is_alphanumeric() => Some(c),
+            _ => None,
+        })
+        .take(48)
+        .collect();
+    if base.is_empty() {
+        base = "monde".into();
+    }
+    // Noms que Windows refuse pour un dossier, quelle que soit la casse.
+    const RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1",
+        "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    if RESERVED.contains(&base.to_uppercase().as_str()) {
+        base.push('_');
+    }
+    let free = |n: &String| !taken.iter().any(|t| t.eq_ignore_ascii_case(n));
+    if free(&base) {
+        return base;
+    }
+    (2..).map(|i| format!("{base}_{i}")).find(free).expect("un suffixe libre")
+}
+
+/// La seed tapée par le joueur : un nombre est pris tel quel, un autre texte
+/// donne toujours le même nombre (empreinte BLAKE3), sur toute machine.
+/// Vide : `None` (au hasard, au choix de l'appelant).
+pub fn seed_from_text(text: &str) -> Option<u64> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(text.parse().unwrap_or_else(|_| {
+        let hash = blake3::hash(text.as_bytes());
+        u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 octets"))
+    }))
+}
+
 /// Lecture séquentielle avec erreur sur fichier tronqué.
 struct Reader<'a>(&'a [u8]);
 
@@ -610,6 +681,46 @@ mod tests {
         fs::write(dir.join("blobs").join(&key), b"changed").unwrap();
         assert!(save.read_registry(FORMAT_VERSION).unwrap_err().contains("abîmé"));
         assert!(save.read_blob("../../registry.ron").is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_world_name_never_leaves_the_saves_folder() {
+        assert_eq!(world_folder("Mon monde", &[]), "Mon_monde");
+        assert_eq!(world_folder("../../etc", &[]), "etc");
+        assert_eq!(world_folder("a/b\\c:d", &[]), "abcd");
+        assert_eq!(world_folder("  ..  ", &[]), "monde");
+        assert_eq!(world_folder("nul", &[]), "nul_");
+        assert_eq!(world_folder("été", &[]), "été");
+        let taken = vec!["monde".to_string(), "Monde_2".to_string()];
+        assert_eq!(world_folder("", &taken), "monde_3");
+    }
+
+    #[test]
+    fn a_seed_is_a_number_or_the_same_hash_of_a_text() {
+        assert_eq!(seed_from_text(" 42 "), Some(42));
+        assert_eq!(seed_from_text(""), None);
+        let a = seed_from_text("forêt").unwrap();
+        assert_eq!(seed_from_text("forêt"), Some(a));
+        assert_ne!(seed_from_text("forets"), Some(a));
+    }
+
+    #[test]
+    fn worlds_are_the_folders_with_a_world_file() {
+        let dir = std::env::temp_dir().join(format!("voxel_worlds_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let meta = WorldMeta { format: FORMAT_VERSION, seed: 7, voxels_per_meter: 1.0, chunk_size: 16 };
+        Save::new(dir.join("b")).write_world(&meta, &Registry::new()).unwrap();
+        Save::new(dir.join("a")).write_world(&meta, &Registry::new()).unwrap();
+        fs::create_dir_all(dir.join("vide")).unwrap();
+        fs::create_dir_all(dir.join("abime")).unwrap();
+        fs::write(dir.join("abime/world.ron"), "pas du ron").unwrap();
+        let worlds = list_worlds(&dir);
+        let names: Vec<_> = worlds.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["a", "abime", "b"]);
+        assert_eq!(worlds[0].1.as_ref().unwrap().seed, 7);
+        assert!(worlds[1].1.is_err());
+        assert!(list_worlds(&dir.join("absent")).is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

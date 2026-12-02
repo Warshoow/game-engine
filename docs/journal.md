@@ -1601,3 +1601,34 @@ vérifié sous WSL en tapant R par XTest (16 appuis sans plantage). Le petit
 à-coup de R reste : il relit le contenu, recalcule la lumière et re-meshe
 tout, c'est voulu pour une touche de développement.
 
+## 2026-12-02 (suite) — Menu principal, plusieurs mondes, réglages (#42)
+
+Choisi par Warshow parmi les nouveaux systèmes, bugs et essais mis de
+côté. Le jeu ouvrait toujours `saves/world` avec la seed 42, tout se
+construisait au lancement, et une trentaine de systèmes lisaient le monde
+sans condition.
+
+Trois options comparées : états Bevy dans le même programme (retenu),
+relancer l'exe avec `--world` (aucun vidage à écrire, mais une fenêtre qui
+se ferme et se rouvre), menu sans retour. Le risque de la première est le
+défaut connu de Minecraft : un vidage qui oublie quelque chose fuit d'un
+monde à l'autre. D'où la règle écrite dans la passation (`InWorld`,
+`leave_world`, ressources réinsérées neuves) et la vérification : 4
+allers-retours monde ↔ menu sous WSL, 421 entités, 293 meshes et 42 images
+à chaque retour, sans croissance.
+
+Les systèmes du jeu attendent `GameWorld` plutôt que l'état `Playing` : la
+ressource existe si et seulement si un monde est chargé, ce qui couvre
+aussi l'image où un chargement raté renvoie au menu. Une save illisible ne
+fait plus planter le jeu : elle ramène au menu avec l'erreur.
+
+La distance de vue devient un réglage (96 à 256 m), mais la simulation et
+l'apparition des mobs restent fixes : un réglage de la machine ne doit pas
+changer ce qui arrive au monde (§2). Au-delà de 128 m, les mobs vus sont
+donc gelés ; c'est voulu (#85).
+
+Premier essai raté : Échap n'ouvrait pas la pause. Ordonner l'ouverture
+avant la fermeture des fenêtres faisait appliquer les commandes entre les
+deux, et la fermeture refermait la pause tout juste ouverte. Sans ordre,
+les deux voient les fenêtres d'avant. Vu aussi en testant : la police par
+défaut de Bevy n'a pas les accents, tout le texte du jeu en souffre (#86).

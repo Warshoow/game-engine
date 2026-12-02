@@ -23,10 +23,13 @@
 //!    passe avant la génération.
 //!
 //! La marge d'hystérésis évite le charge/décharge en boucle quand le joueur
-//! oscille autour d'une frontière : on charge à `VIEW_DISTANCE_M`, on ne
-//! décharge qu'au-delà de `VIEW_DISTANCE_M + UNLOAD_MARGIN_M`.
+//! oscille autour d'une frontière : on charge à la distance de vue, on ne
+//! décharge qu'au-delà de la distance de vue + `UNLOAD_MARGIN_M`.
 //!
-//! La zone chargée est un **cylindre** : un disque de `VIEW_DISTANCE_M` à
+//! La distance de vue est un réglage de la machine (#42, `settings.rs`), au
+//! moins `VIEW_MIN_M`.
+//!
+//! La zone chargée est un **cylindre** : un disque de la distance de vue à
 //! l'horizontale, `VERTICAL_VIEW_M` au-dessus et en dessous du joueur — on
 //! voit loin à l'horizon, mais charger 96 m de roche sous les pieds ne
 //! servirait à rien. Le monde est borné en hauteur (§3.4) : aucune couche
@@ -44,16 +47,16 @@ use voxel_core::worldgen::WorldGenerator;
 use crate::items::StorageChanged;
 use crate::player::Player;
 use crate::save::WorldSave;
+use crate::settings::{Settings, VIEW_MIN_M};
 use crate::{BlendMesh, ChunkMesh, DirtyChunks, GameWorld, Meshing};
 
-/// Rayon de vue, en **mètres** (§2 : le gameplay ne parle jamais « en
-/// chunks » — la conversion se fait ici et nulle part ailleurs).
-pub const VIEW_DISTANCE_M: f32 = 96.0;
 /// Hystérésis de déchargement, en mètres.
 const UNLOAD_MARGIN_M: f32 = 32.0;
-// Les mobs gèlent là où l'affichage des chunks se décharge : aucun mob figé en vue.
-const _: () = assert!(VIEW_DISTANCE_M + UNLOAD_MARGIN_M == voxel_core::mob::SIMULATION_M);
-const _: () = assert!(VIEW_DISTANCE_M == voxel_core::spawn::SPAWN_MAX_M);
+// À la plus courte distance de vue, les mobs gèlent là où l'affichage des
+// chunks se décharge. Plus loin (réglage), on voit des mobs gelés : la
+// simulation ne suit pas un réglage de la machine (§2, déterminisme).
+const _: () = assert!(VIEW_MIN_M + UNLOAD_MARGIN_M == voxel_core::mob::SIMULATION_M);
+const _: () = assert!(VIEW_MIN_M == voxel_core::spawn::SPAWN_MAX_M);
 /// Demi-hauteur de la zone chargée, en mètres (distance verticale max entre
 /// le joueur et le centre d'un chunk).
 pub const VERTICAL_VIEW_M: f32 = 48.0;
@@ -89,6 +92,7 @@ pub fn stream_chunks(
     mut generating: ResMut<Generating>,
     // Chunks affichés dont un voisin a reçu ses données depuis leur mesh.
     mut stale: Local<HashSet<ChunkPos>>,
+    settings: Res<Settings>,
     mut storage: ResMut<StorageChanged>,
     save: Option<Res<WorldSave>>,
     player: Query<&Transform, With<Player>>,
@@ -96,7 +100,12 @@ pub fn stream_chunks(
     chunk_meshes: Query<(Entity, &ChunkMesh, Option<&Mesh3d>)>,
     blend_meshes: Query<(Entity, &BlendMesh, Option<&Mesh3d>)>,
 ) {
+    // Nouveau monde (#42) : rien de l'ancien n'est affiché.
+    if game.is_added() {
+        stale.clear();
+    }
     let Ok(player) = player.single() else { return };
+    let view_m = settings.view_distance_m;
     let p = player.translation;
     let extent_m = game.world.chunk_size() as f32 / game.world.voxels_per_meter();
 
@@ -117,7 +126,7 @@ pub fn stream_chunks(
         (p.x / extent_m).floor() as i32,
         (p.z / extent_m).floor() as i32,
     );
-    let radius_chunks = (VIEW_DISTANCE_M / extent_m).ceil() as i32;
+    let radius_chunks = (view_m / extent_m).ceil() as i32;
     // Couches dont le centre est à moins de VERTICAL_VIEW_M, dans le monde.
     let y_min = ((p.y - VERTICAL_VIEW_M) / extent_m - 0.5)
         .ceil()
@@ -130,7 +139,7 @@ pub fn stream_chunks(
         for dz in -radius_chunks..=radius_chunks {
             for dx in -radius_chunks..=radius_chunks {
                 let pos = ChunkPos { x: pcx + dx, y, z: pcz + dz };
-                if horiz_m(pos) <= VIEW_DISTANCE_M {
+                if horiz_m(pos) <= view_m {
                     desired.push(pos);
                 }
             }
@@ -258,7 +267,7 @@ pub fn stream_chunks(
     // l'entité de leur eau. ---
     let solid = chunk_meshes.iter().map(|(e, cm, m)| (e, cm.0, m));
     for (entity, pos, mesh3d) in solid.chain(blend_meshes.iter().map(|(e, b, m)| (e, b.0, m))) {
-        if horiz_m(pos) > VIEW_DISTANCE_M + UNLOAD_MARGIN_M
+        if horiz_m(pos) > view_m + UNLOAD_MARGIN_M
             || vert_m(pos) > VERTICAL_VIEW_M + UNLOAD_MARGIN_M
         {
             if let Some(mesh3d) = mesh3d {
@@ -340,6 +349,7 @@ mod tests {
             .init_resource::<Meshing>()
             .init_resource::<Generating>()
             .init_resource::<StorageChanged>()
+            .init_resource::<Settings>()
             .insert_resource(GameWorld {
                 world: VoxelWorld::new(registry, CHUNK_SIZE, 1.0),
                 generator: generator.into(),

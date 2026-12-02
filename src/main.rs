@@ -11,8 +11,10 @@ mod generate;
 mod interact;
 mod inventory;
 mod items;
+mod menu;
 mod player;
 mod save;
+mod settings;
 mod sky;
 mod streaming;
 mod survival;
@@ -127,12 +129,14 @@ impl MaterialExtension for BlockTextures {
 /// `Mesh3d`. « Chargé » = « a une entité », sans exception — sinon un chunk
 /// vide passerait pour jamais chargé et serait re-meshé à chaque frame.
 #[derive(Component)]
+#[require(menu::InWorld)]
 pub struct ChunkMesh(pub ChunkPos);
 
 /// L'entité qui porte le mesh semi-transparent d'un chunk (#28), créée avec
 /// celle de [`ChunkMesh`] au même endroit. Une entité à part : Bevy trie les
 /// objets semi-transparents par entité, du plus loin au plus proche.
 #[derive(Component)]
+#[require(menu::InWorld)]
 pub struct BlendMesh(pub ChunkPos);
 
 /// Chunks à (re)mesher cette frame. La pose/casse et le streaming ne meshent
@@ -168,10 +172,12 @@ impl Meshing {
 
 /// Marque le texte HUD affichant le bloc en main.
 #[derive(Component)]
+#[require(menu::InWorld)]
 pub struct HeldBlockText;
 
 /// Marque le texte HUD de debug (FPS, chunks chargés).
 #[derive(Component)]
+#[require(menu::InWorld)]
 struct DebugText;
 
 fn main() {
@@ -190,7 +196,9 @@ fn main() {
             }),
             ..default()
         }))
+        .insert_resource(settings::Settings::load())
         .add_plugins((
+            menu::MenuPlugin,
             player::PlayerPlugin,
             audio::AudioPlugin,
             effects::EffectsPlugin,
@@ -208,10 +216,21 @@ fn main() {
         .init_resource::<generate::Generation>()
         .init_resource::<entities::MobIds>()
         .insert_resource(Time::<Fixed>::from_hz(f64::from(TICKS_PER_SECOND)))
+        // Entrer dans un monde (#42) : le charger, puis ce qui le peuple. Si
+        // le chargement échoue, retour au menu (`setup_world`).
         .add_systems(
-            Startup,
-            (setup_world, player::spawn_player, save::restore_player, save::restore_items, save::restore_mobs, inventory::spawn_hotbar, survival::spawn_bars).chain(),
+            OnEnter(menu::AppState::Playing),
+            (
+                setup_world,
+                (spawn_hud, player::spawn_player, save::restore_player, save::restore_items, save::restore_mobs, inventory::spawn_hotbar, survival::spawn_bars)
+                    .chain()
+                    .run_if(resource_exists::<GameWorld>),
+            )
+                .chain(),
         )
+        .add_systems(Update, ui::type_text)
+        // Tout ce qui suit lit le monde : seulement quand il est chargé (pas
+        // dans le menu, #42).
         // Pose/casse puis streaming notent les chunks sales ; on meshe après.
         .add_systems(
             Update,
@@ -233,7 +252,6 @@ fn main() {
                 )
                     .run_if(ui::not_typing),
                 content::apply_content.before(remesh_dirty),
-                ui::type_text,
                 (generate::start_generation, console::run_command),
                 generate::finish_generation.before(content::apply_content),
                 generate::show_status.after(generate::finish_generation),
@@ -243,12 +261,14 @@ fn main() {
                 inventory::update_hotbar.after(inventory::scroll_selection),
                 survival::update_bars,
                 save::save_edited_chunks.after(interact::interact),
-            ),
+            )
+                .run_if(resource_exists::<GameWorld>),
         )
         .add_systems(
             Last,
             (save::save_player_and_items, save::finish_chunk_writes)
-                .after(bevy::window::ExitSystems),
+                .after(bevy::window::ExitSystems)
+                .run_if(resource_exists::<GameWorld>),
         )
         .add_systems(
             FixedUpdate,
@@ -257,8 +277,21 @@ fn main() {
                 entities::simulate_mobs.after(player::physics_step),
                 interact::tick_blocks,
                 survival::step_vitals.after(player::physics_step),
-            ),
+            )
+                .run_if(resource_exists::<GameWorld>),
         );
+    // `--world <nom>` : droit dans ce monde (créé, seed 42, s'il n'existe
+    // pas), sans menu. Pour les captures et les essais au clavier simulé.
+    let args: Vec<String> = std::env::args().collect();
+    match args.iter().position(|a| a == "--world").and_then(|i| args.get(i + 1)) {
+        Some(name) => {
+            let folder = voxel_core::save::world_folder(name, &[]);
+            app.insert_resource(menu::WorldChoice { folder, seed: 42 }).insert_state(menu::AppState::Playing);
+        }
+        None => {
+            app.init_state::<menu::AppState>();
+        }
+    }
     // Diagnostics toutes les 5 s dans la console : images, entités, CPU et
     // mémoire, temps GPU par passe (DX12 et Vulkan seulement).
     #[cfg(feature = "profile")]
@@ -271,7 +304,7 @@ fn main() {
         bevy::diagnostic::SystemInformationDiagnosticsPlugin,
         bevy::render::diagnostic::RenderDiagnosticsPlugin,
     ))
-    .add_systems(Update, log_world_tables);
+    .add_systems(Update, log_world_tables.run_if(resource_exists::<GameWorld>));
     app.run();
 }
 
@@ -293,72 +326,87 @@ fn log_world_tables(
     info!("monde : {} · mobs {} · joueur {:.0} {:.0} {:.0}", game.world.table_sizes(), mobs.iter().count(), feet.x, feet.y, feet.z);
 }
 
+/// Charge le monde de [`menu::WorldChoice`] en entrant en jeu. Une save
+/// illisible ou un contenu invalide ramène au menu avec l'erreur : la save
+/// n'est jamais écrasée.
 fn setup_world(
     mut commands: Commands,
+    choice: Res<menu::WorldChoice>,
     mut materials: ResMut<Assets<VoxelMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut next: ResMut<NextState<menu::AppState>>,
+    mut message: ResMut<menu::MenuMessage>,
 ) {
+    if let Err(err) = load_world(&mut commands, &choice, &mut materials, &mut images) {
+        error!("monde {} non chargé : {err}", choice.folder);
+        message.0 = format!("Monde « {} » non chargé : {err}", choice.folder);
+        next.set(menu::AppState::Menu);
+    }
+}
+
+fn load_world(
+    commands: &mut Commands,
+    choice: &menu::WorldChoice,
+    materials: &mut Assets<VoxelMaterial>,
+    images: &mut Assets<Image>,
+) -> Result<(), String> {
     // --- Le monde possède son contenu (§3.1) : tout part du registre, lu
     //     depuis un fichier de données — aucun bloc n'est défini en Rust.
     //     Save (§3.10) : un monde existant impose ses IDs, sa seed et sa
     //     résolution ; le contenu du jeu y est fusionné (`content::load`).
-    //     Une save illisible arrête le jeu : elle n'est jamais écrasée. ---
-    let save = Save::new(base_dir().join("saves/world"));
-    let refuse = |err: String| -> ! { panic!("save {} refusée : {err}", save.dir().display()) };
-    let (base, meta) = match save.read_meta().unwrap_or_else(|e| refuse(e)) {
+    //     Rien n'est inséré dans l'ECS avant la fin : un échec ne laisse
+    //     aucune ressource à moitié. ---
+    let save = Save::new(menu::saves_dir().join(&choice.folder));
+    let refused = |err: String| format!("save {} refusée : {err}", save.dir().display());
+    let (base, meta) = match save.read_meta().map_err(refused)? {
         // Une save d'un format plus ancien est relue puis réécrite au format courant.
-        Some(meta) => (save.read_registry(meta.format).unwrap_or_else(|e| refuse(e)), WorldMeta { format: FORMAT_VERSION, ..meta }),
+        Some(meta) => (save.read_registry(meta.format).map_err(refused)?, WorldMeta { format: FORMAT_VERSION, ..meta }),
         None => (
             Registry::new(),
-            WorldMeta { format: FORMAT_VERSION, seed: 42, voxels_per_meter: 1.0, chunk_size: CHUNK_SIZE },
+            WorldMeta { format: FORMAT_VERSION, seed: choice.seed, voxels_per_meter: 1.0, chunk_size: CHUNK_SIZE },
         ),
     };
-    let registry = content::load(base).unwrap_or_else(|e| panic!("contenu invalide : {e}"));
-    let array = images.add(texture_array(&registry));
-    commands.insert_resource(ui::icons(&registry, &mut images));
-    save.write_world(&meta, &registry).unwrap_or_else(|e| refuse(e));
+    let registry = content::load(base).map_err(|e| format!("contenu invalide : {e}"))?;
     // Worldgen en donnée (#27), world-owned (§3.10) : celui de la save s'il
     // y est, sinon celui du jeu, copié dans la save. Aucun bloc nommé ici.
-    let worldgen_text = match save.read_copy("worldgen.ron").unwrap_or_else(|e| refuse(e)) {
+    let worldgen_text = match save.read_copy("worldgen.ron").map_err(refused)? {
         Some(text) => text,
         None => {
             let path = assets_dir().join("content/worldgen.ron");
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{} : {e}", path.display()));
-            save.write_copy("worldgen.ron", &text).unwrap_or_else(|e| refuse(e));
-            text
+            std::fs::read_to_string(&path).map_err(|e| format!("{} : {e}", path.display()))?
         }
     };
-    let generator = Worldgen::from_ron(&worldgen_text, meta.seed, &registry)
-        .unwrap_or_else(|e| panic!("worldgen invalide : {e}"));
+    let generator = Worldgen::from_ron(&worldgen_text, meta.seed, &registry).map_err(|e| format!("worldgen invalide : {e}"))?;
     // Ciel (#30) : comme le registre, le fichier du jeu prime (une retouche
     // s'applique aux mondes existants) et la save en garde une copie ; elle
     // ne sert qu'à un monde dont le jeu n'a pas de ciel.
     let sky_path = assets_dir().join("content/sky.ron");
     let sky_text = match std::fs::read_to_string(&sky_path) {
-        Ok(text) => {
-            save.write_copy("sky.ron", &text).unwrap_or_else(|e| refuse(e));
-            text
-        }
-        Err(e) => save
-            .read_copy("sky.ron")
-            .unwrap_or_else(|e| refuse(e))
-            .unwrap_or_else(|| panic!("{} : {e}", sky_path.display())),
+        Ok(text) => text,
+        Err(e) => save.read_copy("sky.ron").map_err(refused)?.ok_or_else(|| format!("{} : {e}", sky_path.display()))?,
     };
-    let sky = Sky::from_ron(&sky_text).unwrap_or_else(|e| panic!("ciel invalide : {e}"));
+    let sky = Sky::from_ron(&sky_text).map_err(|e| format!("ciel invalide : {e}"))?;
     // Jauges (#33) : même chemin que le ciel ; sans fichier, pas de survie.
-    let rules = survival::load(&save).unwrap_or_else(|e| panic!("survie invalide : {e}"));
+    let rules = survival::load(&save).map_err(|e| format!("survie invalide : {e}"))?;
     for name in rules.unknown_gauges(&registry) {
         warn!("jauge « {name} » citée par le contenu mais absente de survival.ron : ignorée");
     }
     // Ambiance sonore (#37) : même chemin ; ses conditions citent les jauges.
-    let ambience = audio::load_ambience(&save, &rules).unwrap_or_else(|e| panic!("ambiance invalide : {e}"));
+    let ambience = audio::load_ambience(&save, &rules).map_err(|e| format!("ambiance invalide : {e}"))?;
+    let clock = save.read_clock().map_err(refused)?.unwrap_or(0);
+    // Tout est lu : on écrit (monde neuf, ou format à jour).
+    save.write_world(&meta, &registry).map_err(refused)?;
+    save.write_copy("worldgen.ron", &worldgen_text).map_err(refused)?;
+    save.write_copy("sky.ron", &sky_text).map_err(refused)?;
     let air = generator.terrain.air;
 
     // --- Le monde démarre VIDE : c'est le streaming (Update) qui génère et
     //     meshe les chunks autour du joueur, dès la première frame. La
     //     physique se fige tant que le sol sous le joueur n'est pas chargé.
+    let array = images.add(texture_array(&registry));
+    let icons = ui::icons(&registry, images);
     let mut world = VoxelWorld::new(registry, meta.chunk_size, meta.voxels_per_meter);
-    world.set_tick(save.read_clock().unwrap_or_else(|e| refuse(e)).unwrap_or(0));
+    world.set_tick(clock);
     // La couleur vient des sommets et des textures. Mask : un pixel
     // transparent est jeté (feuilles, verre, #22). Blend : mélangé à ce
     // qui est derrière (eau, #28).
@@ -373,11 +421,23 @@ fn setup_world(
     let material = chunk_material(AlphaMode::Mask(0.5));
     let blend_material = chunk_material(AlphaMode::Blend);
 
+    commands.insert_resource(icons);
     commands.insert_resource(sky::WorldSky(sky));
     commands.insert_resource(survival::SurvivalRules(rules));
     commands.insert_resource(audio::AmbienceRules(ambience));
     commands.insert_resource(save::ChunkWriter::new(save.clone()));
     commands.insert_resource(save::WorldSave(save));
+    // L'état d'une partie repart de zéro à chaque monde (#42).
+    commands.insert_resource(DirtyChunks::default());
+    commands.insert_resource(Meshing::default());
+    commands.insert_resource(streaming::Generating::default());
+    commands.insert_resource(inventory::Inventory::default());
+    commands.insert_resource(items::StorageChanged::default());
+    commands.insert_resource(content::ReloadStatus::default());
+    commands.insert_resource(content::Incoming::default());
+    commands.insert_resource(generate::Generation::default());
+    commands.insert_resource(entities::MobIds::default());
+    commands.insert_resource(sky::HourShift::default());
     commands.insert_resource(GameWorld {
         world,
         generator,
@@ -385,9 +445,13 @@ fn setup_world(
         material,
         blend_material,
     });
+    Ok(())
+}
 
-    // Crosshair + aide minimale (HUD debug — §7 : pas d'UI riche).
+/// Viseur, aide et textes du HUD (HUD debug — §7 : pas d'UI riche).
+fn spawn_hud(mut commands: Commands) {
     commands.spawn((
+        menu::InWorld,
         Text::new("+"),
         Node {
             position_type: PositionType::Absolute,
@@ -397,7 +461,8 @@ fn setup_world(
         },
     ));
     commands.spawn((
-        Text::new("Clic gauche : jouer · Échap : libérer la souris · F : plein écran\nWASD/Espace : bouger · gauche : casser/frapper · droit : utiliser/poser/manger · Maj+droit : poser · molette : bloc · C : fabriquer (menu) · I : générer un bloc (IA) · R : recharger le contenu · G : un de chaque bloc (debug) · T : console (debug) · F1-F4 : effets"),
+        menu::InWorld,
+        Text::new("Clic gauche : jouer · Échap : pause · F : plein écran\nWASD/Espace : bouger · gauche : casser/frapper · droit : utiliser/poser/manger · Maj+droit : poser · molette : bloc · C : fabriquer (menu) · I : générer un bloc (IA) · R : recharger le contenu · G : un de chaque bloc (debug) · T : console (debug) · F1-F4 : effets"),
         Node {
             position_type: PositionType::Absolute,
             left: Val::Px(12.0),

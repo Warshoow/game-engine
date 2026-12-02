@@ -21,8 +21,9 @@ use crate::inventory;
 #[cfg(doc)]
 use crate::player::CursorCaptured;
 
-/// Racine de la fenêtre ouverte.
+/// Racine de la fenêtre ouverte. Fenêtre du monde : retirée en le quittant.
 #[derive(Component)]
+#[require(crate::menu::InWorld)]
 pub struct GameWindow;
 
 /// Ouvre une fenêtre titrée au centre de l'écran, en fermant celle déjà
@@ -62,10 +63,16 @@ pub fn not_typing(fields: Query<(), With<TextField>>) -> bool {
     fields.is_empty()
 }
 
-/// Tape dans le champ ouvert : caractères, retour arrière. Entrée est lue
-/// par la fenêtre qui porte le champ.
-pub fn type_text(mut keys: MessageReader<KeyboardInput>, mut fields: Query<(&mut TextField, &mut Text)>) {
-    let Ok((mut field, mut text)) = fields.single_mut() else {
+/// Le champ qui reçoit la frappe quand il y en a plusieurs (menu, #42).
+#[derive(Component)]
+pub struct Focus;
+
+/// Tape dans le champ ouvert (celui qui a [`Focus`] s'il y en a plusieurs) :
+/// caractères, retour arrière. Entrée est lue par la fenêtre qui porte le
+/// champ.
+pub fn type_text(mut keys: MessageReader<KeyboardInput>, mut fields: Query<(&mut TextField, &mut Text, Has<Focus>)>) {
+    let single = fields.iter().count() == 1;
+    let Some((mut field, mut text, _)) = fields.iter_mut().find(|(_, _, focus)| *focus || single) else {
         keys.clear();
         return;
     };

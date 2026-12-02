@@ -52,28 +52,46 @@ l'œil.
 5. **Textures** (texture array, PNG de `assets/textures/` nommés par
    l'entrée, pixels gardés dans le registre ; 1 image = 1 m, répétée sur
    les faces fusionnées). Shader `assets/shaders/voxel.wgsl`.
-6. **Save** dans `saves/world/` (`voxel_core::save`, `src/save.rs`) :
+6. **Save** dans `saves/<monde>/`, un dossier par monde, choisi au menu
+   principal (#42) (`voxel_core::save`, `src/save.rs`) :
    métadonnées, registre complet, un fichier par chunk modifié, joueur,
    items au sol (`items.ron`). Pixels (PNG) et sons (OGG, ambiance
    comprise) dans `blobs/<empreinte BLAKE3>`, cités par le registre
    (format 2, #76) ; une save au format 1 est relue puis convertie.
-   Une save illisible arrête le jeu, jamais écrasée. Effacer le dossier =
-   monde neuf.
+   Une save illisible ramène au menu avec l'erreur, jamais écrasée.
+   Réglages de la machine (sensibilité, distance de vue) dans
+   `settings.ron` à côté de l'exe (`src/settings.rs`).
 7. HUD debug (FPS, chunks), caméra interpolée entre ticks, touche **G**
    (debug) = un exemplaire de chaque bloc solide.
 8. Déplacement FPS avec collision (AABB balayée), **figé si le chunk sous
    les pieds n'est pas chargé**.
 
-`cargo run` → clic gauche pour jouer, WASD/Espace, clic gauche casse,
+`cargo run` → menu principal (`src/menu.rs` : mondes, nouveau monde,
+réglages) ; `cargo run -- --world <nom>` entre directement dans un monde
+(créé avec la seed 42 s'il n'existe pas) : **à utiliser pour les captures
+et les essais XTest**. En jeu : clic gauche pour jouer, WASD/Espace, clic gauche casse,
 clic droit utilise (bloc dont une règle `Used` s'applique à ce qu'on tient) ou pose, Maj+clic droit pose
 toujours, molette change la case, C ouvre le menu de fabrication
 (recettes sans `station`), I génère un bloc (IA, `claude` dans le PATH),
-R recharge le contenu, G debug, Échap libère la souris, F plein
-écran. **Pour juger le ressenti : build Windows** (`cargo windows`, ~10-16
+R recharge le contenu, G debug, Échap ouvre la pause (Reprendre, Sauver
+et quitter vers le menu), F plein écran. **Pour juger le ressenti : build Windows** (`cargo windows`, ~10-16
 min ; copier l'exe ET `assets/` dans `Téléchargements\voxel_engine\`). Sous
 WSL le rendu est logiciel et rame — normal.
 
 ## Invariants à ne pas casser (au-delà du design doc)
+
+- **Un monde se charge et se vide en cours de partie** (#42, `menu.rs`).
+  Tout système qui lit le monde tourne avec
+  `.run_if(resource_exists::<GameWorld>)` (la ressource existe si et
+  seulement si un monde est chargé). Toute entité du monde porte
+  `menu::InWorld` (le plus simple : `#[require(crate::menu::InWorld)]` sur
+  son composant). Une ressource qui tient de la mémoire ou une tâche est
+  retirée dans `menu::leave_world` ; une ressource d'état est réinsérée
+  neuve dans `load_world` (`main.rs`). Un `Local` qui garde une trace du
+  monde se remet à zéro sur `game.is_added()` (exemples : `stale` du
+  streaming, `last_daylight` du ciel). Pas d'ordre entre deux systèmes qui
+  réagissent à la même touche en ouvrant et fermant des fenêtres : un
+  ordre fait appliquer les commandes entre les deux.
 
 - **Une ressource retirée pour être refaite** (`Sounds` à la touche R) :
   tout système qui la lit sans être ordonné avec le retrait prend
@@ -895,7 +913,12 @@ CC0 trouvés sur Openverse ; « pas mal » en jeu ; restent : retard #77,
 volumes #78, pose de pierre et gouttes de la grotte dans #75 ; options :
 #74). Save allégée (#76, fait le 2026-12-02 : fichiers par empreinte,
 lecture du registre 80 ms → 2 ms ; à essayer sous Windows : #80 ;
-options : #79). **Tout ce qui attend la 4060** (#53, #51, #30, #23, la
+options : #79). Menu principal (#42, fait le 2026-12-02 : plusieurs
+mondes, nouveau monde avec nom et seed, réglages de la machine, pause et
+« Sauver et quitter » ; vérifié sous WSL, pas encore essayé sous Windows ;
+options : #85). Accents en carrés vides : #86. Prochains systèmes
+proposés : #82 coffre, #83 suites des mobs, #81 variables
+d'environnement, #84 suites de la génération IA. **Tout ce qui attend la 4060** (#53, #51, #30, #23, la
 mer, le coût des mobs) est rassemblé dans **#64** (label `qa`).
 Ce qui a été reporté (#18, #27, #28) est listé
 dans `docs/jalons.md`, « Plus tard », et dans #49.

@@ -99,14 +99,14 @@ pub struct GaugeFill(usize);
 /// au-dessus de la barre d'inventaire.
 pub fn spawn_bars(mut commands: Commands, rules: Res<SurvivalRules>) {
     commands
-        .spawn(Node {
+        .spawn((crate::menu::InWorld, Node {
             position_type: PositionType::Absolute,
             bottom: Val::Px(100.0),
             width: Val::Percent(100.0),
             justify_content: JustifyContent::Center,
             column_gap: Val::Px(8.0),
             ..default()
-        })
+        }))
         .with_children(|row| {
             for (i, gauge) in rules.0.gauges.iter().enumerate() {
                 let Some(bar) = gauge.bar else { continue };

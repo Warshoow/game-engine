@@ -5124,6 +5124,8 @@ name = "voxel_engine"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "ron",
+ "serde",
  "voxel_core",
 ]
 

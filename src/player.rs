@@ -37,25 +37,23 @@ impl Plugin for PlayerPlugin {
         // `interact` avant `cursor_grab` : le clic qui capture le curseur ne
         // doit pas aussi casser un bloc (interact ne voit pas encore le grab).
         app.init_resource::<CursorCaptured>()
-            .add_systems(FixedUpdate, physics_step)
+            .add_systems(FixedUpdate, physics_step.run_if(resource_exists::<GameWorld>))
             .add_systems(
                 Update,
                 (
-                    mouse_look,
-                    smooth_transform,
-                    crate::interact::interact,
-                    cursor_grab,
-                )
-                    .chain(),
-            )
-            .add_systems(
-                Update,
-                (
-                    toggle_fullscreen.run_if(crate::ui::not_typing),
+                    (
+                        mouse_look,
+                        smooth_transform,
+                        crate::interact::interact,
+                        cursor_grab,
+                    )
+                        .chain(),
                     // Après la pose/casse : le contour voit déjà le monde modifié.
                     crate::interact::highlight_target.after(crate::interact::interact),
-                ),
-            );
+                )
+                    .run_if(resource_exists::<GameWorld>),
+            )
+            .add_systems(Update, toggle_fullscreen.run_if(crate::ui::not_typing));
     }
 }
 
@@ -63,6 +61,7 @@ impl Plugin for PlayerPlugin {
 /// la boîte au sol). Le `Transform` n'est que l'affichage, interpolé entre
 /// `prev_feet` et `feet` par [`smooth_transform`] : la simu ne le lit pas.
 #[derive(Component, Default)]
+#[require(crate::menu::InWorld)]
 pub struct Player {
     body: Body,
     /// Les pieds au tick précédent.
@@ -225,6 +224,7 @@ static ON_WSL: LazyLock<bool> = LazyLock::new(|| {
 ///   de l'écran entier.
 fn mouse_look(
     captured: Res<CursorCaptured>,
+    settings: Res<crate::settings::Settings>,
     motion: Res<AccumulatedMouseMotion>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut player_query: Query<&mut Player>,
@@ -250,9 +250,10 @@ fn mouse_look(
     };
 
     if delta != Vec2::ZERO {
+        let sensitivity = MOUSE_SENSITIVITY * settings.mouse_sensitivity;
         for mut player in &mut player_query {
-            player.yaw -= delta.x * MOUSE_SENSITIVITY;
-            player.pitch = (player.pitch - delta.y * MOUSE_SENSITIVITY)
+            player.yaw -= delta.x * sensitivity;
+            player.pitch = (player.pitch - delta.y * sensitivity)
                 .clamp(-1.54, 1.54); // ±88° : jamais tout à fait la verticale
             for mut camera in &mut camera_query {
                 camera.rotation = Quat::from_rotation_x(player.pitch);

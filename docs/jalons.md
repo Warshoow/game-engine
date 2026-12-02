@@ -111,7 +111,8 @@ backend v1 décidés dans §3.10.
   le contenu des établis, la position et l'inventaire ; tests headless
   (aller-retour d'un chunk, du registre, fusion avec `core.ron`).
 - Un seul monde, pas de menu : effacer `saves/world/` pour repartir de
-  zéro.
+  zéro. *Levé le 2026-12-02 par #42 : un dossier par monde dans `saves/`,
+  menu principal.*
 - *Fait et validé en jeu (Windows) le 2026-10-08 (#8).*
 - Complément : items au sol dans `items.ron` (entrée + position, sans la
   vitesse), au même rythme que le joueur.
@@ -250,8 +251,8 @@ jauges des mobs, variables d'environnement du monde). Essais en attente :
   de seed manque.
 
 **Pas planifiés :** #25 terrain lisse, #29 bord du monde, #35 véhicules,
-#36 multijoueur, ~~#37 audio~~, #42 menu principal (après #45, faible
-priorité). #37 choisi par Warshow le 2026-11-01 après les mobs qui
+#36 multijoueur, ~~#37 audio~~, ~~#42 menu principal~~ (choisi par
+Warshow le 2026-12-02, fait le jour même ; options dans #85). #37 choisi par Warshow le 2026-11-01 après les mobs qui
 attaquent : fait le jour même (sons calculés ou OGG, ambiance ; options
 dans #74, à écouter sous Windows : #75).
 

@@ -63,7 +63,9 @@ impl Plugin for AudioPlugin {
                     build_sounds,
                     (player_steps, mob_cries, play_sounds.run_if(resource_exists::<Sounds>), ambience.run_if(resource_exists::<Sounds>))
                         .after(build_sounds),
-                ),
+                )
+                    // Pas de monde chargé (menu, #42) : rien à jouer.
+                    .run_if(resource_exists::<GameWorld>),
             );
     }
 }
@@ -125,10 +127,12 @@ pub struct Sounds(HashMap<String, Vec<Handle<AudioSource>>>);
 
 /// Un son lancé par [`play_sounds`] (pour en compter le nombre).
 #[derive(Component)]
+#[require(crate::menu::InWorld)]
 struct Playing;
 
 /// La boucle d'ambiance n° `.0` de `ambience.ron`.
 #[derive(Component)]
+#[require(crate::menu::InWorld)]
 struct AmbientLoop(usize);
 
 /// Les octets de chaque son par nom, une ligne par variante : sons

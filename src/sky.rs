@@ -97,7 +97,7 @@ impl Plugin for SkyPlugin {
             .init_resource::<Hour>()
             .init_resource::<HourShift>()
             .add_systems(Startup, spawn_dome)
-            .add_systems(Update, (shift_hour.run_if(crate::ui::not_typing), update_sky).chain());
+            .add_systems(Update, (shift_hour.run_if(crate::ui::not_typing), update_sky).chain().run_if(resource_exists::<GameWorld>));
     }
 }
 
@@ -133,6 +133,10 @@ fn update_sky(
     mut voxel_materials: ResMut<Assets<VoxelMaterial>>,
     mut last_daylight: Local<Option<f32>>,
 ) {
+    // Nouveau monde (#42) : ses matériaux partent à 1, le jour doit y être remis.
+    if game.is_added() {
+        *last_daylight = None;
+    }
     hour.0 = sky.hour(game.world.tick(), &shift);
     let moment = sky.0.at(hour.0);
     let daylight = sky.0.daylight(&moment);

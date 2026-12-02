@@ -6,6 +6,7 @@
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use voxel_core::chunk::ChunkPos;
@@ -72,7 +73,7 @@ impl ChunkWriter {
     }
 
     /// Attend que tout ce qui a été envoyé soit écrit.
-    fn finish(&mut self) {
+    pub fn finish(&mut self) {
         self.send = None;
         if let Some(thread) = self.thread.take() {
             thread.join().expect("fil de sauvegarde sans panique");
@@ -90,57 +91,70 @@ pub fn finish_chunk_writes(mut exit: MessageReader<AppExit>, writer: Option<ResM
     }
 }
 
-/// Écrit le joueur (position, regard, inventaire), les items au sol, les
-/// entités posées et l'horloge du monde :
-/// périodiquement, et à la fermeture (le `AppExit` est émis dans `Last`,
-/// d'où l'ordre). Les items bougent sans cesse (chute, ramassage) : les
-/// écrire au même rythme que le joueur plutôt qu'à chaque changement.
-// Paramètres de système Bevy : c'est la forme normale (cf. `interact`).
-#[allow(clippy::too_many_arguments)]
-pub fn save_player_and_items(
-    time: Res<Time>,
-    mut since: Local<f32>,
-    mut exit: MessageReader<AppExit>,
-    save: Option<Res<WorldSave>>,
-    player: Query<(&Player, &PlayerVitals)>,
-    rules: Res<SurvivalRules>,
-    inventory: Res<Inventory>,
-    items: Query<&DroppedItem>,
-    mobs: Query<&Mob>,
-    game: Res<GameWorld>,
-) {
+/// Ce qu'écrivent [`save_player_and_items`] et [`save_on_leave`].
+#[derive(SystemParam)]
+pub struct WorldState<'w, 's> {
+    save: Option<Res<'w, WorldSave>>,
+    player: Query<'w, 's, (&'static Player, &'static PlayerVitals)>,
+    rules: Res<'w, SurvivalRules>,
+    inventory: Res<'w, Inventory>,
+    items: Query<'w, 's, &'static DroppedItem>,
+    mobs: Query<'w, 's, &'static Mob>,
+    game: Res<'w, GameWorld>,
+}
+
+impl WorldState<'_, '_> {
+    /// Écrit le joueur (position, regard, inventaire), les items au sol, les
+    /// entités posées et l'horloge du monde.
+    fn write(&self) {
+        let Some(save) = &self.save else { return };
+        let game = &self.game;
+        if let Err(err) = save.0.write_clock(game.world.tick()) {
+            error!("sauvegarde de l'horloge impossible : {err}");
+        }
+        let dropped = self.items.iter().map(|i| (i.content, i.feet().to_array())).collect();
+        let placed = self
+            .mobs
+            .iter()
+            .map(|m| {
+                let gauges = game.world.registry.get(m.content).and_then(|e| e.entity()).map_or(Vec::new(), |d| m.vitals.saved(&d.vitals));
+                (m.id, m.content, m.body.feet, m.yaw, m.spawned, gauges)
+            })
+            .collect();
+        if let Err(err) = save.0.write_mobs(&placed) {
+            error!("sauvegarde des entités impossible : {err}");
+        }
+        if let Err(err) = save.0.write_items(&dropped) {
+            error!("sauvegarde des items au sol impossible : {err}");
+        }
+        let Ok((player, vitals)) = self.player.single() else { return };
+        let (yaw, pitch) = player.look();
+        let (inventory, selected) = self.inventory.to_save();
+        let gauges = vitals.0.saved(&self.rules.0);
+        let state = PlayerSave { feet: player.feet().to_array(), yaw, pitch, inventory, selected, gauges };
+        if let Err(err) = save.0.write_player(&state) {
+            error!("sauvegarde du joueur impossible : {err}");
+        }
+    }
+}
+
+/// Écrit le monde périodiquement, et à la fermeture (le `AppExit` est émis
+/// dans `Last`, d'où l'ordre). Les items bougent sans cesse (chute,
+/// ramassage) : les écrire au même rythme que le joueur plutôt qu'à chaque
+/// changement.
+pub fn save_player_and_items(time: Res<Time>, mut since: Local<f32>, mut exit: MessageReader<AppExit>, state: WorldState) {
     *since += time.delta_secs();
     let exiting = exit.read().count() > 0;
     if !exiting && *since < PLAYER_SAVE_PERIOD_S {
         return;
     }
     *since = 0.0;
-    let Some(save) = save else { return };
-    if let Err(err) = save.0.write_clock(game.world.tick()) {
-        error!("sauvegarde de l'horloge impossible : {err}");
-    }
-    let dropped = items.iter().map(|i| (i.content, i.feet().to_array())).collect();
-    let placed = mobs
-        .iter()
-        .map(|m| {
-            let gauges = game.world.registry.get(m.content).and_then(|e| e.entity()).map_or(Vec::new(), |d| m.vitals.saved(&d.vitals));
-            (m.id, m.content, m.body.feet, m.yaw, m.spawned, gauges)
-        })
-        .collect();
-    if let Err(err) = save.0.write_mobs(&placed) {
-        error!("sauvegarde des entités impossible : {err}");
-    }
-    if let Err(err) = save.0.write_items(&dropped) {
-        error!("sauvegarde des items au sol impossible : {err}");
-    }
-    let Ok((player, vitals)) = player.single() else { return };
-    let (yaw, pitch) = player.look();
-    let (inventory, selected) = inventory.to_save();
-    let gauges = vitals.0.saved(&rules.0);
-    let state = PlayerSave { feet: player.feet().to_array(), yaw, pitch, inventory, selected, gauges };
-    if let Err(err) = save.0.write_player(&state) {
-        error!("sauvegarde du joueur impossible : {err}");
-    }
+    state.write();
+}
+
+/// « Sauver et quitter vers le menu » (#42).
+pub fn save_on_leave(state: WorldState) {
+    state.write();
 }
 
 /// Remet le joueur où il était (après `spawn_player`, qui le pose sur le

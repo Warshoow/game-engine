@@ -30,10 +30,11 @@ const POP_SPEED_M_S: f32 = 3.0;
 /// Un cube d'item affiché, de la couleur de son entrée : item au sol, ou
 /// item posé sur un bloc (établi).
 #[derive(Component)]
+#[require(crate::menu::InWorld)]
 pub struct ItemVisual(pub ContentId);
 
 #[derive(Component)]
-#[require(Transform)]
+#[require(Transform, crate::menu::InWorld)]
 pub struct DroppedItem {
     pub content: ContentId,
     feet: Vec3,

@@ -220,6 +220,7 @@ pub fn give_all_blocks(
 
 /// Racine UI de la barre d'inventaire (bas de l'écran, centrée).
 #[derive(Component)]
+#[require(crate::menu::InWorld)]
 pub struct HotbarRoot;
 
 pub fn spawn_hotbar(mut commands: Commands) {

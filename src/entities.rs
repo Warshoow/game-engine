@@ -20,7 +20,7 @@ use crate::{to_bevy_mesh, GameWorld};
 
 /// Un mob : son état simulé (`voxel_core`). Ses parties sont ses enfants.
 #[derive(Component, Deref, DerefMut)]
-#[require(Transform, Visibility)]
+#[require(Transform, Visibility, crate::menu::InWorld)]
 pub struct Mob(pub mob::Mob);
 
 /// Les entités Bevy de ses parties, dans l'ordre du modèle.

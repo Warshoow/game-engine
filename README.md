@@ -132,7 +132,7 @@ relief, the biomes (surface and under blocks per climate range), the ores
 (depth range, size, rarity) and the features (a column of a block with an
 optional ball on top: trees, cacti, boulders). It is copied into the save
 when a world is created and the save's copy wins afterwards, so to see a
-change, start a new world (delete `saves/world/`).
+change, start a new world (main menu, New world).
 
 **Generated blocks (I).** Type a description, Enter. The game runs
 `claude -p` with no tools (Claude Code must be in the `PATH`), then checks the
@@ -153,16 +153,25 @@ Never reorder or remove entries: their position is their ID.
 
 ### Saves
 
-The world is saved in `saves/world/` (next to `Cargo.toml`, or next to the
-`.exe`): placed and broken blocks, workbench contents, player position and
-inventory, items lying on the ground, the world clock, pending block
-timers and flowing liquids. Delete the folder to start a new world.
+The game opens on a main menu: pick a world, create one (name and seed; a
+text seed always gives the same world, an empty one picks a random seed), or
+change the settings (mouse sensitivity, view distance from 96 to 256 m,
+stored in `settings.ron` next to the `.exe`). Escape in game opens the pause
+window: Resume, or Save and quit to the menu. `--world <name>` skips the
+menu and opens that world (created with seed 42 if missing).
+
+Each world is saved in its own folder of `saves/` (next to `Cargo.toml`,
+or next to the `.exe`): placed and broken blocks, workbench contents, player
+position and inventory, items lying on the ground, the world clock, pending
+block timers and flowing liquids.
 
 ## Layout
 
 ```
 src/                  Bevy binary: plugs the core into the ECS
-  main.rs             setup (save/registry → world), texture array, mesh conversion, HUD
+  main.rs             world loading (save/registry → world), texture array, mesh conversion, HUD
+  menu.rs             main menu (worlds, new world, settings), pause, leaving a world
+  settings.rs         machine settings (settings.ron): mouse sensitivity, view distance
   player.rs           FPS controller (simulated in FixedUpdate)
   interact.rs         place/break/use, applies block rules, block ticks and timers
   streaming.rs        loading/unloading chunks (read from the save, else generated)
