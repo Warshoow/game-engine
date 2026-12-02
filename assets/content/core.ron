@@ -85,7 +85,7 @@
         ]))),
     // `alpha: Mask` + `holes` : on voit à travers le feuillage (#22).
     (identifier: "core:leaves",
-        sounds: (break: "leaves", place: "leaves", step: "leaves"),
+        sounds: (break: "leaves_place", place: "leaves_place", step: "leaves"),
         kind: Block((solid: true, color: (0.22, 0.45, 0.16), alpha: Mask,
         texture: Some((side: "leaves")),
         generated_textures: [(name: "leaves", pattern: Spots, color: (0.22, 0.45, 0.16), noise: 0.35, seed: 3, holes: 0.3)],
@@ -123,7 +123,7 @@
         shape: Some([((7, 0, 7), (9, 10, 9))]), collision: Some([]), orient: Face)),
         recipes: [(inputs: ["core:planks", "core:coal_ore"], count: 4)]),
     (identifier: "core:cactus",
-        sounds: (break: "leaves", place: "leaves", step: "leaves"),
+        sounds: (break: "leaves_place", place: "leaves_place", step: "leaves"),
         kind: Block((solid: true, color: (0.30, 0.55, 0.25),
         texture: Some((side: "cactus_side", top: Some("cactus_top"))),
         generated_textures: [
