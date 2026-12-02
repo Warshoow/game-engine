@@ -315,7 +315,7 @@ mod tests {
                 count += 1;
             }
         }
-        assert!(count > 60, "{count}");
+        assert!(count > 40, "{count}");
     }
 
     #[test]

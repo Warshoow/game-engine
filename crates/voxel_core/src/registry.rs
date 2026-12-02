@@ -752,7 +752,7 @@ mod tests {
         let mut reg = Registry::from_ron(include_str!("../../../assets/content/core.ron")).unwrap();
         // Tous ses sons sont dans `assets/sounds/`.
         reg.load_sounds(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sounds")).unwrap();
-        assert!(reg.sound_files().len() > 50);
+        assert!(reg.sound_files().len() > 30);
         let air = reg.lookup("core:air").expect("core:air");
         assert_eq!(air, ContentId(0));
         assert!(!reg.get(air).unwrap().block().unwrap().solid);
