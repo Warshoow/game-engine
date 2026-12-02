@@ -1568,3 +1568,27 @@ fichier, sauf pour manger ; sans doute une image ou plus avant la
 lecture) et certains sont trop forts (#78 : niveaux de fichiers ou volume
 en donnée, à arbitrer).
 
+## 2026-12-02 — Save allégée : fichiers par empreinte (#76)
+
+Le registre gardait les octets des sons et les pixels des textures dans
+`registry.ron`, un nombre en texte par octet : 3,7 Mo pour 1 Mo de sons,
+80 ms à relire, réécrit en entier pendant une image à la touche R. Des
+textures haute résolution l'auraient fait exploser.
+
+Minecraft ne garde rien dans le monde et cite des noms : sans le bon pack,
+damier rose et sons muets. Notre monde possède son contenu ; on change
+donc le rangement, pas la décision. Chaque pixel (en PNG) et chaque son
+vont dans `blobs/`, nommés par leur empreinte BLAKE3, et le registre cite
+l'empreinte. Ce nom fait le travail : un fichier déjà là n'est pas
+réécrit, deux variantes identiques n'en font qu'un, un fichier abîmé se
+voit à la lecture, et un nom venu du contenu (parfois d'une IA) ne devient
+jamais un chemin. Écartés : base64 (grossit encore), binaire (illisible),
+gzip (plus lent), noms seuls (contredit §0), partage entre mondes (un
+monde ne se copie plus seul) — #79.
+
+Warshow a aussi demandé de garder les ambiances : le raccourci qui
+laissait un monde muet hors du jeu qui l'a créé tombe pour le même prix.
+
+Mesuré sur une copie de la save Windows : registre 3,7 Mo → 33 Ko, lecture
+78–97 ms → 2,0–2,4 ms, écriture 15–18 ms → ~3 ms.
+

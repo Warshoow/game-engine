@@ -54,7 +54,9 @@ l'œil.
    les faces fusionnées). Shader `assets/shaders/voxel.wgsl`.
 6. **Save** dans `saves/world/` (`voxel_core::save`, `src/save.rs`) :
    métadonnées, registre complet, un fichier par chunk modifié, joueur,
-   items au sol (`items.ron`).
+   items au sol (`items.ron`). Pixels (PNG) et sons (OGG, ambiance
+   comprise) dans `blobs/<empreinte BLAKE3>`, cités par le registre
+   (format 2, #76) ; une save au format 1 est relue puis convertie.
    Une save illisible arrête le jeu, jamais écrasée. Effacer le dossier =
    monde neuf.
 7. HUD debug (FPS, chunks), caméra interpolée entre ticks, touche **G**
@@ -887,7 +889,9 @@ le 2026-11-01 ; refaits le 2026-12-02 après deux tours d'écoute, avec
 earshot (outil grab `earshot`, `docs/dev-setup.md`) et des enregistrements
 CC0 trouvés sur Openverse ; « pas mal » en jeu ; restent : retard #77,
 volumes #78, pose de pierre et gouttes de la grotte dans #75 ; options :
-#74). **Tout ce qui attend la 4060** (#53, #51, #30, #23, la
+#74). Save allégée (#76, fait le 2026-12-02 : fichiers par empreinte,
+lecture du registre 80 ms → 2 ms ; à essayer sous Windows : #80 ;
+options : #79). **Tout ce qui attend la 4060** (#53, #51, #30, #23, la
 mer, le coût des mobs) est rassemblé dans **#64** (label `qa`).
 Ce qui a été reporté (#18, #27, #28) est listé
 dans `docs/jalons.md`, « Plus tard », et dans #49.
