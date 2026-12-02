@@ -75,6 +75,10 @@ WSL le rendu est logiciel et rame — normal.
 
 ## Invariants à ne pas casser (au-delà du design doc)
 
+- **Une ressource retirée pour être refaite** (`Sounds` à la touche R) :
+  tout système qui la lit sans être ordonné avec le retrait prend
+  `.run_if(resource_exists::<…>)`, sinon il panique au hasard (#80).
+
 - **Le mesh d'un chunk dépend de ses voisins** (culling inter-chunks).
   Deux obligations en découlent, déjà codées mais faciles à casser :
   un chunk qui apparaît → re-mesh de ses 26 voisins affichés ; un voxel

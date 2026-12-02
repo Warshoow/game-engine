@@ -1592,3 +1592,12 @@ laissait un monde muet hors du jeu qui l'a créé tombe pour le même prix.
 Mesuré sur une copie de la save Windows : registre 3,7 Mo → 33 Ko, lecture
 78–97 ms → 2,0–2,4 ms, écriture 15–18 ms → ~3 ms.
 
+Le même jour, en appuyant sur R toutes les 2-3 s, Warshow a fait planter
+le jeu au troisième appui. Bug des sons (#37) : le rechargement retire la
+ressource `Sounds` pour qu'elle soit refaite, sans être ordonné avec les
+systèmes qui la lisent ; un retrait tombé entre `build_sounds` et eux les
+faisait paniquer. Ils ne tournent plus que si elle existe. Reproduit et
+vérifié sous WSL en tapant R par XTest (16 appuis sans plantage). Le petit
+à-coup de R reste : il relit le contenu, recalcule la lumière et re-meshe
+tout, c'est voulu pour une touche de développement.
+
