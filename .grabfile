@@ -1,0 +1,4 @@
+repo=https://github.com/Warshoow/tools.git
+# Tools are listed below, one per line
+# format: tool_name [@branch_or_tag]
+earshot

@@ -56,6 +56,9 @@ cargo build --release --no-default-features   # release : SANS dynamic_linking
   rapide. Un binaire release doit être construit avec `--no-default-features`.
 - Profils : `opt-level = 1` pour notre code en dev, `3` pour les dépendances
   (recommandation Bevy — les deps ne se recompilent qu'une fois).
+- Sons : `grab install` puis `grab exec earshot make "<le son en anglais>" -o x.ogg`
+  (earshot en Docker, Docker Desktop lancé ; fichiers écrits dans le dossier
+  courant). Voir `.grab/tools/earshot/TOOL.md`.
 
 ## Pièges connus
 
