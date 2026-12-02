@@ -54,7 +54,17 @@ impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<PlaySound>()
             .insert_resource(DefaultSpatialScale(SpatialScale::new(SPATIAL_SCALE)))
-            .add_systems(Update, (build_sounds, (player_steps, mob_cries, play_sounds, ambience).after(build_sounds)));
+            // Le rechargement (touche R) retire `Sounds` sans être ordonné avec
+            // ces systèmes : sans la condition, un R tombé entre `build_sounds`
+            // et eux les faisait paniquer (ressource absente).
+            .add_systems(
+                Update,
+                (
+                    build_sounds,
+                    (player_steps, mob_cries, play_sounds.run_if(resource_exists::<Sounds>), ambience.run_if(resource_exists::<Sounds>))
+                        .after(build_sounds),
+                ),
+            );
     }
 }
 
