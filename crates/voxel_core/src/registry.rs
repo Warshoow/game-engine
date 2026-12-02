@@ -360,23 +360,51 @@ impl Registry {
         Ok(registry)
     }
 
-    /// Le registre complet, pixels compris, tel que la save le garde
-    /// (§3.10). L'ordre des entrées est celui des IDs.
-    pub fn to_snapshot(&self) -> String {
-        let snapshot = SnapshotRef { entries: &self.entries, textures: &self.textures, sounds: &self.sounds };
+    /// Le registre complet tel que la save le garde (§3.10). L'ordre des
+    /// entrées est celui des IDs. Pixels (en PNG) et octets des sons passent
+    /// par `store`, qui les range et rend la clé citée dans le RON (#76).
+    pub fn to_snapshot(&self, store: &mut dyn FnMut(&[u8]) -> String) -> String {
+        let textures = self
+            .textures
+            .iter()
+            .map(|t| SavedTexture { name: t.name.clone(), size: t.size, png: store(&encode_png(t.size, &t.rgba)) })
+            .collect();
+        let sounds = self.sounds.iter().map(|f| SavedSound { name: f.name.clone(), file: store(&f.bytes) }).collect();
+        let snapshot = SnapshotRef { entries: &self.entries, textures, sounds };
         ron::ser::to_string(&snapshot).expect("le registre se sérialise toujours")
     }
 
-    /// Relit un registre écrit par [`Self::to_snapshot`]. Un élément de
-    /// vocabulaire inconnu (save d'une version plus récente) est refusé.
-    pub fn from_snapshot(text: &str) -> Result<Self, LoadError> {
+    /// Relit un registre écrit par [`Self::to_snapshot`] ; `fetch` rend les
+    /// octets d'une clé. Un élément de vocabulaire inconnu (save d'une
+    /// version plus récente) est refusé.
+    pub fn from_snapshot(text: &str, fetch: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>) -> Result<Self, LoadError> {
         let snapshot: Snapshot = parse(text)?;
+        let mut textures = Vec::with_capacity(snapshot.textures.len());
+        for t in snapshot.textures {
+            let fail = |reason: String| LoadError::Texture { name: t.name.clone(), reason };
+            let (size, rgba) = decode_png(&fetch(&t.png).map_err(fail)?).map_err(fail)?;
+            if size != t.size {
+                return Err(fail(format!("{size} px au lieu de {}", t.size)));
+            }
+            textures.push(Texture { name: t.name, size, rgba });
+        }
+        let sounds = read_saved_sounds(snapshot.sounds, fetch)?;
+        Self::from_parts(snapshot.entries, textures, sounds)
+    }
+
+    /// Relit un registre d'une save au format 1, octets écrits dans le RON.
+    pub fn from_snapshot_v1(text: &str) -> Result<Self, LoadError> {
+        let snapshot: SnapshotV1 = parse(text)?;
+        Self::from_parts(snapshot.entries, snapshot.textures, snapshot.sounds)
+    }
+
+    fn from_parts(entries: Vec<ContentEntry>, textures: Vec<Texture>, sounds: Vec<SoundFile>) -> Result<Self, LoadError> {
         let mut registry = Self::new();
-        for entry in snapshot.entries {
+        for entry in entries {
             registry.register(entry).map_err(LoadError::Registry)?;
         }
-        registry.textures = snapshot.textures;
-        registry.sounds = snapshot.sounds;
+        registry.textures = textures;
+        registry.sounds = sounds;
         registry.validate()?;
         Ok(registry)
     }
@@ -524,23 +552,14 @@ impl Registry {
             if self.generated_sound(name).is_some() {
                 continue;
             }
-            let read = |file: String| std::fs::read(dir.join(file)).ok();
-            let mut found: Vec<Vec<u8>> = read(format!("{name}.ogg")).into_iter().collect();
+            let found = read_sound_files(dir, name, &self.sounds);
             if found.is_empty() {
-                found = (1..).map_while(|i| read(format!("{name}_{i}.ogg"))).collect();
-            }
-            let before = sounds.len();
-            sounds.extend(found.into_iter().map(|bytes| SoundFile { name: name.clone(), bytes }));
-            if sounds.len() == before {
-                let kept = self.sounds.iter().filter(|s| &s.name == name).cloned();
-                sounds.extend(kept);
-            }
-            if sounds.len() == before {
                 return Err(LoadError::Sound {
                     name: name.clone(),
                     reason: format!("ni {0}.ogg ni {0}_1.ogg dans {1}", name, dir.display()),
                 });
             }
+            sounds.extend(found);
         }
         self.sounds = sounds;
         Ok(())
@@ -616,9 +635,25 @@ impl Registry {
     }
 }
 
-/// Forme du registre dans la save.
+/// Forme du registre dans la save (format 2, #76) : pixels et octets
+/// cités par clé.
 #[derive(Deserialize)]
 struct Snapshot {
+    entries: Vec<ContentEntry>,
+    textures: Vec<SavedTexture>,
+    sounds: Vec<SavedSound>,
+}
+
+#[derive(Serialize)]
+struct SnapshotRef<'a> {
+    entries: &'a [ContentEntry],
+    textures: Vec<SavedTexture>,
+    sounds: Vec<SavedSound>,
+}
+
+/// Format 1 : pixels et octets écrits dans le RON, un nombre par octet.
+#[derive(Deserialize)]
+struct SnapshotV1 {
     entries: Vec<ContentEntry>,
     textures: Vec<Texture>,
     /// Absent dans une save d'avant #37.
@@ -626,11 +661,48 @@ struct Snapshot {
     sounds: Vec<SoundFile>,
 }
 
-#[derive(Serialize)]
-struct SnapshotRef<'a> {
-    entries: &'a [ContentEntry],
-    textures: &'a [Texture],
-    sounds: &'a [SoundFile],
+/// Une texture dans la save : ses pixels en PNG, rangés sous `png`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct SavedTexture {
+    pub name: String,
+    pub size: u32,
+    pub png: String,
+}
+
+/// Un son fichier dans la save : ses octets rangés sous `file`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct SavedSound {
+    pub name: String,
+    pub file: String,
+}
+
+/// Relit les octets de sons sauvés par clé.
+pub fn read_saved_sounds(
+    saved: Vec<SavedSound>,
+    fetch: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<Vec<SoundFile>, LoadError> {
+    saved
+        .into_iter()
+        .map(|s| match fetch(&s.file) {
+            Ok(bytes) => Ok(SoundFile { name: s.name, bytes }),
+            Err(reason) => Err(LoadError::Sound { name: s.name, reason }),
+        })
+        .collect()
+}
+
+/// Les fichiers du son `name` lus dans `dir` (`<nom>.ogg`, sinon les
+/// variantes `<nom>_1.ogg`, `<nom>_2.ogg`…) ; aucun : ceux de `kept`
+/// (venus d'une save). Vide si ni l'un ni l'autre.
+pub fn read_sound_files(dir: &Path, name: &str, kept: &[SoundFile]) -> Vec<SoundFile> {
+    let read = |file: String| std::fs::read(dir.join(file)).ok();
+    let mut found: Vec<Vec<u8>> = read(format!("{name}.ogg")).into_iter().collect();
+    if found.is_empty() {
+        found = (1..).map_while(|i| read(format!("{name}_{i}.ogg"))).collect();
+    }
+    if found.is_empty() {
+        return kept.iter().filter(|s| s.name == name).cloned().collect();
+    }
+    found.into_iter().map(|bytes| SoundFile { name: name.to_owned(), bytes }).collect()
 }
 
 #[derive(Debug, PartialEq)]
@@ -710,10 +782,15 @@ fn invalid_value(b: &BlockData) -> Option<String> {
     }
 }
 
-/// Décode un PNG carré en RGBA 8 bits → (côté, pixels).
+/// Décode le PNG carré `path` en RGBA 8 bits → (côté, pixels).
 fn read_png(path: &Path) -> Result<(u32, Vec<u8>), String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("{} : {e}", path.display()))?;
-    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    let bytes = std::fs::read(path).map_err(|e| format!("{} : {e}", path.display()))?;
+    decode_png(&bytes)
+}
+
+/// Décode un PNG carré en RGBA 8 bits → (côté, pixels).
+fn decode_png(bytes: &[u8]) -> Result<(u32, Vec<u8>), String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
     let mut buf = vec![0; reader.output_buffer_size().ok_or("image trop grande")?];
@@ -732,6 +809,18 @@ fn read_png(path: &Path) -> Result<(u32, Vec<u8>), String> {
     Ok((info.width, rgba))
 }
 
+/// Encode des pixels RGBA 8 bits carrés en PNG (même entrée, mêmes octets).
+fn encode_png(size: u32, rgba: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, size, size);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("en mémoire, l'écriture ne rate pas");
+    writer.write_image_data(rgba).expect("pixels de la taille annoncée");
+    writer.finish().expect("en mémoire, l'écriture ne rate pas");
+    out
+}
+
 /// RON avec `Some` implicite : un champ optionnel s'écrit `station:
 /// "core:workbench"` (comme avant qu'il soit optionnel) ou `Some(…)`.
 pub(crate) fn parse<T: for<'de> Deserialize<'de>>(text: &str) -> Result<T, LoadError> {
@@ -744,6 +833,32 @@ pub(crate) fn parse<T: for<'de> Deserialize<'de>>(text: &str) -> Result<T, LoadE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Écrit puis relit le registre comme la save, fichiers rangés en mémoire.
+    fn roundtrip(reg: &Registry) -> Registry {
+        let mut store: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::new();
+        let text = reg.to_snapshot(&mut |bytes| {
+            let key = store.len().to_string();
+            store.insert(key.clone(), bytes.to_vec());
+            key
+        });
+        Registry::from_snapshot(&text, &mut |key| store.get(key).cloned().ok_or_else(|| format!("{key} absent"))).unwrap()
+    }
+
+    #[test]
+    fn a_save_at_format_1_is_still_read() {
+        // Octets écrits dans le RON, un nombre par octet (avant #76).
+        let text = r#"(entries: [(identifier: "t:air", kind: Block((solid: false, color: (0.0, 0.0, 0.0))))],
+            textures: [(name: "x", size: 1, rgba: [1, 2, 3, 255])],
+            sounds: [(name: "s", bytes: [7, 8])])"#;
+        let reg = Registry::from_snapshot_v1(text).unwrap();
+        assert_eq!(reg.textures()[0].rgba, vec![1, 2, 3, 255]);
+        assert_eq!(reg.sound_files()[0].bytes, vec![7, 8]);
+        // Réécrit au format 2, il revient identique.
+        let back = roundtrip(&reg);
+        assert_eq!(back.textures(), reg.textures());
+        assert_eq!(back.sound_files(), reg.sound_files());
+    }
 
     #[test]
     fn shipped_content_file_loads() {
@@ -783,7 +898,7 @@ mod tests {
         let names: Vec<_> = reg.sound_files().iter().map(|s| (s.name.as_str(), s.bytes.clone())).collect();
         assert_eq!(names, [("tap", vec![1, 2]), ("click", vec![3]), ("click", vec![4])]);
         // La save garde les octets : relue sans les fichiers, elle a ses sons.
-        let mut again = Registry::from_snapshot(&reg.to_snapshot()).unwrap();
+        let mut again = roundtrip(&reg);
         std::fs::remove_dir_all(&dir).unwrap();
         again.load_sounds(&dir).unwrap();
         assert_eq!(again.sound_files(), reg.sound_files());
@@ -808,7 +923,7 @@ mod tests {
     #[test]
     fn shipped_content_round_trips_through_a_snapshot_and_a_bad_hit_is_refused() {
         let reg = Registry::from_ron(include_str!("../../../assets/content/core.ron")).unwrap();
-        let back = Registry::from_snapshot(&reg.to_snapshot()).unwrap();
+        let back = roundtrip(&reg);
         assert_eq!(back.iter().map(|(_, e)| e).collect::<Vec<_>>(), reg.iter().map(|(_, e)| e).collect::<Vec<_>>());
         let pig = back.get(back.lookup("core:pig").unwrap()).unwrap().entity().unwrap();
         assert_eq!(pig.vitals.index("health"), Some(0));
@@ -842,7 +957,7 @@ mod tests {
         )
         .unwrap();
         save.textures.push(Texture { name: "gen".into(), size: 1, rgba: vec![1, 2, 3, 4] });
-        let mut save = Registry::from_snapshot(&save.to_snapshot()).unwrap();
+        let mut save = roundtrip(&save);
         assert_eq!(save.textures()[0].rgba, vec![1, 2, 3, 4]);
 
         // Le jeu a évolué : `a:stone` en tête de fichier, `a:air` redéfini.
@@ -868,7 +983,7 @@ mod tests {
     fn snapshot_with_unknown_vocabulary_is_refused() {
         let text = r#"(entries: [(identifier: "a:x", kind: Block((solid: true, color: (1.0, 1.0, 1.0),
             rules: [(on: Ticked, then: [])])))], textures: [])"#;
-        assert!(Registry::from_snapshot(text).is_err());
+        assert!(Registry::from_snapshot(text, &mut |_| Err(String::new())).is_err());
     }
 
     #[test]

@@ -6,6 +6,7 @@ edition = "2024"
 # Logique voxel pure : AUCUNE dépendance Bevy.
 # Tout ici doit être testable en headless (`cargo test -p voxel_core`).
 [dependencies]
+blake3 = "1.8.5"
 png = "0.18.1"
 ron = "0.12.2"
 serde = { version = "1.0.229", features = ["derive"] }

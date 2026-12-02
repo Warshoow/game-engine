@@ -6,7 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::registry::parse;
+use std::path::Path;
+
+use crate::registry::{parse, read_sound_files, SoundFile};
 use crate::soundgen::GeneratedSound;
 use crate::survival::{Condition, Survival, MAX_PER_RULE};
 
@@ -18,6 +20,10 @@ pub struct Ambience {
     pub generated_sounds: Vec<GeneratedSound>,
     #[serde(default)]
     pub loops: Vec<Loop>,
+    /// Les OGG cités par les boucles, gardés par la save (§3.10, #76) :
+    /// remplis par [`Self::load_sounds`], pas écrits dans `ambience.ron`.
+    #[serde(skip)]
+    pub files: Vec<SoundFile>,
 }
 
 /// Un son qui boucle tant que toutes les conditions de `when` sont vraies.
@@ -56,6 +62,19 @@ impl Ambience {
                 survival.invalid_conditions(&l.when).map(|r| format!("{} : {r}", l.sound))
             }
         })
+    }
+
+    /// Lit dans `dir` les OGG cités par les boucles (hors sons calculés) ;
+    /// un fichier absent du jeu est repris de `kept` (la save). Un son
+    /// introuvable est laissé de côté : il peut venir du registre.
+    pub fn load_sounds(&mut self, dir: &Path, kept: &[SoundFile]) {
+        let mut files: Vec<SoundFile> = Vec::new();
+        for l in &self.loops {
+            if self.generated_sound(&l.sound).is_none() && !files.iter().any(|f| f.name == l.sound) {
+                files.extend(read_sound_files(dir, &l.sound, kept));
+            }
+        }
+        self.files = files;
     }
 
     /// Le son calculé déclaré ici sous `name`.

@@ -306,7 +306,8 @@ fn setup_world(
     let save = Save::new(base_dir().join("saves/world"));
     let refuse = |err: String| -> ! { panic!("save {} refusée : {err}", save.dir().display()) };
     let (base, meta) = match save.read_meta().unwrap_or_else(|e| refuse(e)) {
-        Some(meta) => (save.read_registry().unwrap_or_else(|e| refuse(e)), meta),
+        // Une save d'un format plus ancien est relue puis réécrite au format courant.
+        Some(meta) => (save.read_registry(meta.format).unwrap_or_else(|e| refuse(e)), WorldMeta { format: FORMAT_VERSION, ..meta }),
         None => (
             Registry::new(),
             WorldMeta { format: FORMAT_VERSION, seed: 42, voxels_per_meter: 1.0, chunk_size: CHUNK_SIZE },

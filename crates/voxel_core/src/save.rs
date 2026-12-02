@@ -3,7 +3,11 @@
 //! Un dossier par monde :
 //! - `world.ron` : métadonnées (version de format, seed, résolution, taille
 //!   de chunk) — ce qui est gelé à la création (§3.5) ;
-//! - `registry.ron` : le registre complet, pixels compris (§3.1) ;
+//! - `registry.ron` : le registre complet (§3.1) ; pixels (en PNG) et
+//!   octets des sons y sont cités par empreinte ;
+//! - `blobs/<empreinte>` : ces pixels et ces octets, un fichier par contenu,
+//!   nommé par son empreinte BLAKE3 (#76) ;
+//! - `ambience_sounds.ron` : les sons fichiers de l'ambiance, par empreinte ;
 //! - `chunks/x_y_z.bin` : un fichier par chunk **modifié**, block-entities
 //!   et minuteurs compris. Un chunk absent se régénère depuis la seed ;
 //! - `clock.ron` : le numéro du tick fixe courant (horloge des minuteurs) ;
@@ -14,19 +18,24 @@
 //! Écritures atomiques (fichier temporaire puis renommage) : un arrêt en
 //! pleine écriture laisse l'ancienne version, jamais un fichier tronqué.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::chunk::{Chunk, ChunkPos};
-use crate::registry::{ContentId, Registry};
+use crate::registry::{read_saved_sounds, ContentId, Registry, SavedSound, SoundFile};
 use crate::shape::Rotation;
 use crate::world::{ChunkState, Timer, VoxelWorld};
 
 /// Version du format de save. À incrémenter à tout changement de format ;
-/// une save d'une autre version est refusée.
-pub const FORMAT_VERSION: u32 = 1;
+/// une save plus récente est refusée. Format 1 : pixels et octets écrits
+/// dans `registry.ron` ; 2 : rangés dans `blobs/` (#76).
+pub const FORMAT_VERSION: u32 = 2;
+
+/// Index des sons fichiers de l'ambiance.
+const AMBIENCE_SOUNDS: &str = "ambience_sounds.ron";
 
 /// En-tête d'un fichier de chunk.
 const CHUNK_MAGIC: &[u8; 4] = b"VXC1";
@@ -82,16 +91,21 @@ impl Save {
     /// Métadonnées du monde ; `None` s'il n'existe pas encore.
     pub fn read_meta(&self) -> Result<Option<WorldMeta>, String> {
         let Some(meta) = self.read_ron::<WorldMeta>("world.ron")? else { return Ok(None) };
-        if meta.format != FORMAT_VERSION {
-            return Err(format!("save au format {}, ce moteur lit le format {FORMAT_VERSION}", meta.format));
+        if !(1..=FORMAT_VERSION).contains(&meta.format) {
+            return Err(format!("save au format {}, ce moteur lit les formats 1 à {FORMAT_VERSION}", meta.format));
         }
         Ok(Some(meta))
     }
 
-    pub fn read_registry(&self) -> Result<Registry, String> {
+    /// Le registre d'une save au format `format` (celui de `world.ron`).
+    pub fn read_registry(&self, format: u32) -> Result<Registry, String> {
         let path = self.dir.join("registry.ron");
         let text = fs::read_to_string(&path).map_err(|e| format!("{} : {e}", path.display()))?;
-        Registry::from_snapshot(&text).map_err(|e| format!("{} : {e}", path.display()))
+        let registry = match format {
+            1 => Registry::from_snapshot_v1(&text),
+            _ => Registry::from_snapshot(&text, &mut |key| self.read_blob(key)),
+        };
+        registry.map_err(|e| format!("{} : {e}", path.display()))
     }
 
     /// Écrit métadonnées et registre (création du monde, ou registre fusionné
@@ -101,9 +115,84 @@ impl Save {
         self.write_registry(registry)
     }
 
-    /// Réécrit le registre seul (contenu rechargé en cours de partie).
+    /// Réécrit le registre seul (contenu rechargé en cours de partie). Seuls
+    /// les fichiers nouveaux sont écrits ; ceux que ni le registre ni
+    /// l'ambiance ne citent plus sont effacés.
     pub fn write_registry(&self, registry: &Registry) -> Result<(), String> {
-        self.write("registry.ron", registry.to_snapshot().as_bytes())
+        let mut keep = HashSet::new();
+        let mut failed = None;
+        let text = registry.to_snapshot(&mut |bytes| match self.write_blob(bytes) {
+            Ok(key) => {
+                keep.insert(key.clone());
+                key
+            }
+            Err(e) => {
+                failed.get_or_insert(e);
+                String::new()
+            }
+        });
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        self.write("registry.ron", text.as_bytes())?;
+        let ambience: Vec<SavedSound> = self.read_ron(AMBIENCE_SOUNDS)?.unwrap_or_default();
+        keep.extend(ambience.into_iter().map(|s| s.file));
+        self.prune_blobs(&keep)
+    }
+
+    /// Les sons fichiers de l'ambiance gardés par la save (§3.10).
+    pub fn read_ambience_sounds(&self) -> Result<Vec<SoundFile>, String> {
+        let saved: Vec<SavedSound> = self.read_ron(AMBIENCE_SOUNDS)?.unwrap_or_default();
+        read_saved_sounds(saved, &mut |key| self.read_blob(key)).map_err(|e| format!("{AMBIENCE_SOUNDS} : {e}"))
+    }
+
+    pub fn write_ambience_sounds(&self, files: &[SoundFile]) -> Result<(), String> {
+        let saved = files
+            .iter()
+            .map(|f| Ok(SavedSound { name: f.name.clone(), file: self.write_blob(&f.bytes)? }))
+            .collect::<Result<Vec<_>, String>>()?;
+        self.write_ron(AMBIENCE_SOUNDS, &saved)
+    }
+
+    /// Range `bytes` sous leur empreinte ; un fichier déjà là n'est pas
+    /// réécrit (même empreinte, mêmes octets).
+    fn write_blob(&self, bytes: &[u8]) -> Result<String, String> {
+        let key = blake3::hash(bytes).to_hex().to_string();
+        let name = format!("blobs/{key}");
+        if !self.dir.join(&name).exists() {
+            self.write(&name, bytes)?;
+        }
+        Ok(key)
+    }
+
+    /// Les octets rangés sous `key`, vérifiés : un fichier abîmé est refusé.
+    fn read_blob(&self, key: &str) -> Result<Vec<u8>, String> {
+        // La clé vient d'un fichier de la save : jamais un chemin.
+        if key.len() != 64 || !key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(format!("empreinte invalide : {key:?}"));
+        }
+        let path = self.dir.join("blobs").join(key);
+        let bytes = fs::read(&path).map_err(|e| format!("{} : {e}", path.display()))?;
+        if blake3::hash(&bytes).to_hex().as_str() != key {
+            return Err(format!("{} : abîmé, l'empreinte ne correspond plus", path.display()));
+        }
+        Ok(bytes)
+    }
+
+    /// Efface les fichiers de `blobs/` absents de `keep`.
+    fn prune_blobs(&self, keep: &HashSet<String>) -> Result<(), String> {
+        let dir = self.dir.join("blobs");
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("{} : {e}", dir.display())),
+        };
+        for entry in entries.flatten() {
+            if entry.file_name().to_str().is_none_or(|name| !keep.contains(name)) {
+                fs::remove_file(entry.path()).map_err(|e| format!("{} : {e}", entry.path().display()))?;
+            }
+        }
+        Ok(())
     }
 
     /// Copie d'un fichier de contenu du jeu (§3.10 : `worldgen.ron`,
@@ -451,7 +540,7 @@ mod tests {
         let meta = WorldMeta { format: FORMAT_VERSION, seed: 42, voxels_per_meter: 1.0, chunk_size: 8 };
         save.write_world(&meta, &w.registry).unwrap();
         assert_eq!(save.read_meta().unwrap(), Some(meta));
-        assert_eq!(save.read_registry().unwrap().lookup("t:bench"), Some(bench));
+        assert_eq!(save.read_registry(FORMAT_VERSION).unwrap().lookup("t:bench"), Some(bench));
 
         let player = PlayerSave { feet: [1.0, 2.0, 3.0], yaw: 0.5, pitch: -0.2, inventory: vec![(bench, 3)], selected: 1, gauges: vec![("health".into(), 7.5)] };
         save.write_player(&player).unwrap();
@@ -478,6 +567,49 @@ mod tests {
 
         save.write_ron("world.ron", &WorldMeta { format: 99, seed: 0, voxels_per_meter: 1.0, chunk_size: 8 }).unwrap();
         assert!(save.read_meta().is_err(), "autre version refusée");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pixels_and_sounds_go_to_files_named_by_their_hash() {
+        let dir = std::env::temp_dir().join(format!("voxel_blobs_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let save = Save::new(&dir);
+        let mut reg = Registry::from_ron(
+            r#"[(identifier: "t:air", kind: Block((solid: false, color: (0.0, 0.0, 0.0)))),
+                (identifier: "t:stone", kind: Block((solid: true, color: (0.5, 0.5, 0.5),
+                    generated_textures: [(name: "s", pattern: Plain, color: (0.5, 0.5, 0.5), noise: 0.2, seed: 1)],
+                    texture: Some((side: "s")))), sounds: (step: "tap"))]"#,
+        )
+        .unwrap();
+        let sounds = dir.join("assets");
+        fs::create_dir_all(&sounds).unwrap();
+        fs::write(sounds.join("tap_1.ogg"), b"same").unwrap();
+        fs::write(sounds.join("tap_2.ogg"), b"same").unwrap();
+        reg.load_textures(&sounds).unwrap();
+        reg.load_sounds(&sounds).unwrap();
+        save.write_registry(&reg).unwrap();
+        let blobs = || fs::read_dir(dir.join("blobs")).unwrap().count();
+        assert_eq!(blobs(), 2, "un PNG, et deux variantes identiques = un fichier");
+        let text = fs::read_to_string(dir.join("registry.ron")).unwrap();
+        assert!(text.len() < 2000 && !text.contains("rgba"), "le RON ne garde que les empreintes");
+        let back = save.read_registry(FORMAT_VERSION).unwrap();
+        assert_eq!(back.textures(), reg.textures());
+        assert_eq!(back.sound_files(), reg.sound_files());
+
+        // L'ambiance garde ses sons ; un fichier que plus rien ne cite part.
+        let wind = vec![SoundFile { name: "wind".into(), bytes: b"wind".to_vec() }];
+        save.write_ambience_sounds(&wind).unwrap();
+        assert_eq!(save.read_ambience_sounds().unwrap(), wind);
+        fs::write(dir.join("blobs/orphan"), b"x").unwrap();
+        save.write_registry(&reg).unwrap();
+        assert_eq!(blobs(), 3, "PNG + tap + wind, l'orphelin effacé");
+
+        // Fichier abîmé, ou clé qui serait un chemin : refusés.
+        let key = blake3::hash(b"same").to_hex().to_string();
+        fs::write(dir.join("blobs").join(&key), b"changed").unwrap();
+        assert!(save.read_registry(FORMAT_VERSION).unwrap_err().contains("abîmé"));
+        assert!(save.read_blob("../../registry.ron").is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

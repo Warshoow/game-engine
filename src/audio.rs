@@ -101,7 +101,11 @@ pub fn load_ambience(save: &Save, survival: &voxel_core::survival::Survival) -> 
         }
         Err(_) => save.read_copy("ambience.ron")?,
     };
-    text.map_or(Ok(Ambience::default()), |t| Ambience::from_ron(&t, survival))
+    let mut ambience = text.map_or(Ok(Ambience::default()), |t| Ambience::from_ron(&t, survival))?;
+    // Ses OGG aussi : un fichier du jeu prime, sinon celui de la save (#76).
+    ambience.load_sounds(&assets_dir().join("sounds"), &save.read_ambience_sounds()?);
+    save.write_ambience_sounds(&ambience.files)?;
+    Ok(ambience)
 }
 
 /// Les sons prêts à jouer, par nom, avec leurs variantes. Retirée au
@@ -118,9 +122,9 @@ struct Playing;
 struct AmbientLoop(usize);
 
 /// Les octets de chaque son par nom, une ligne par variante : sons
-/// calculés (en WAV), fichiers gardés par le registre, et OGG cités par la
-/// seule ambiance, lus dans `dir` (pas gardés dans la save, §3.10).
-fn sound_bytes(registry: &Registry, ambience: &Ambience, dir: &std::path::Path) -> HashMap<String, Vec<Vec<u8>>> {
+/// calculés (en WAV), fichiers gardés par le registre, puis ceux de
+/// l'ambiance.
+fn sound_bytes(registry: &Registry, ambience: &Ambience) -> HashMap<String, Vec<Vec<u8>>> {
     let mut bytes: HashMap<String, Vec<Vec<u8>>> = HashMap::new();
     let generated = registry.iter().flat_map(|(_, e)| &e.generated_sounds).chain(&ambience.generated_sounds);
     for def in generated {
@@ -133,15 +137,13 @@ fn sound_bytes(registry: &Registry, ambience: &Ambience, dir: &std::path::Path) 
     for file in registry.sound_files() {
         bytes.entry(file.name.clone()).or_default().push(file.bytes.clone());
     }
-    for l in &ambience.loops {
-        if bytes.contains_key(&l.sound) {
-            continue;
-        }
-        let path = dir.join(format!("{}.ogg", l.sound));
-        match std::fs::read(&path) {
-            Ok(file) => bytes.entry(l.sound.clone()).or_default().push(file),
-            Err(e) => warn!("ambiance : {} : {e}", path.display()),
-        }
+    let registry_has = |name: &str| bytes.contains_key(name);
+    let extra: Vec<_> = ambience.files.iter().filter(|f| !registry_has(&f.name)).collect();
+    for f in extra {
+        bytes.entry(f.name.clone()).or_default().push(f.bytes.clone());
+    }
+    for l in ambience.loops.iter().filter(|l| !bytes.contains_key(&l.sound)) {
+        warn!("ambiance : son {} introuvable", l.sound);
     }
     bytes
 }
@@ -158,7 +160,7 @@ fn build_sounds(
     if sounds.is_some() {
         return;
     }
-    let bytes = sound_bytes(&game.world.registry, &ambience.0, &assets_dir().join("sounds"));
+    let bytes = sound_bytes(&game.world.registry, &ambience.0);
     let mut add = |b: Vec<u8>| assets.add(AudioSource { bytes: Arc::from(b) });
     let map = bytes.into_iter().map(|(name, all)| (name, all.into_iter().map(&mut add).collect())).collect();
     // Les boucles tiennent les anciens sons : à refaire.
@@ -302,8 +304,9 @@ mod tests {
         let mut registry = Registry::from_ron(include_str!("../assets/content/core.ron")).unwrap();
         registry.load_sounds(&dir).unwrap();
         let survival = voxel_core::survival::Survival::from_ron(include_str!("../assets/content/survival.ron")).unwrap();
-        let ambience = Ambience::from_ron(include_str!("../assets/content/ambience.ron"), &survival).unwrap();
-        let bytes = sound_bytes(&registry, &ambience, &dir);
+        let mut ambience = Ambience::from_ron(include_str!("../assets/content/ambience.ron"), &survival).unwrap();
+        ambience.load_sounds(&dir, &[]);
+        let bytes = sound_bytes(&registry, &ambience);
         for l in &ambience.loops {
             assert!(bytes.contains_key(&l.sound), "ambiance : {}", l.sound);
         }
