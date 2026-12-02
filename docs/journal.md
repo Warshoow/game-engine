@@ -1547,3 +1547,24 @@ mécanique : un nom peut maintenant avoir des variantes (`<nom>_1.ogg`,
 calculés restent pour le contenu qu'écrit une IA. Le prix : les octets
 des fichiers vont dans la save, et `registry.ron` passe de 150 Kio à
 3,8 Mio.
+
+## 2026-12-02 — Sons refaits à l'oreille (#75)
+
+Les packs CC0 n'ont pas convaincu Warshow à l'écoute. Deux outils trouvés
+par Warshow ont servi : earshot, qui rend un son décrit en mots (MIT,
+processeur seul, branché en outil grab dans Docker), et Openverse, moteur
+de recherche de médias libres (API publique, filtre CC0).
+
+La méthode qui a marché : une page HTML locale, une ligne par son du jeu,
+les candidats côte à côte (actuel, earshot, Openverse) et une case de
+commentaire sous chacun, exportée en fichier texte. Deux tours ont suffi.
+earshot gagne sur les gestes (coup, épée, lampe, feuilles) ; les
+enregistrements gagnent sur les pas et les matières, après une coupe à
+2 s et une mise à −16 LUFS. earshot n'a pas de sable, de terre ni de
+pioche : il prend le modèle le plus proche, souvent faux.
+
+En jeu : « pas mal ». Certains sons partent en retard (#77 : pas le
+fichier, sauf pour manger ; sans doute une image ou plus avant la
+lecture) et certains sont trop forts (#78 : niveaux de fichiers ou volume
+en donnée, à arbitrer).
+

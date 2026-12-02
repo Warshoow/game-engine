@@ -1,4 +1,4 @@
-# Passation de session — 2026-11-01
+# Passation de session — 2026-12-02
 
 > Document de reprise pour une session Claude fraîche. Lire ceci, puis
 > `CLAUDE.md` (racine) et `docs/brief/voxel-engine-design.md` (canonique)
@@ -883,7 +883,11 @@ Combat et jauges des mobs (fait le 2026-11-01, à essayer sous Windows : #69 ;
 options : #68). Icônes 3D et apparence des items (fait le 2026-11-01, à
 essayer sous Windows : #71 ; options : #70). Mobs qui attaquent (fait
 le 2026-11-01, à essayer sous Windows : #73 ; options : #72). Sons (fait
-le 2026-11-01, à écouter sous Windows : #75 ; options : #74). **Tout ce qui attend la 4060** (#53, #51, #30, #23, la
+le 2026-11-01 ; refaits le 2026-12-02 après deux tours d'écoute, avec
+earshot (outil grab `earshot`, `docs/dev-setup.md`) et des enregistrements
+CC0 trouvés sur Openverse ; « pas mal » en jeu ; restent : retard #77,
+volumes #78, pose de pierre et gouttes de la grotte dans #75 ; options :
+#74). **Tout ce qui attend la 4060** (#53, #51, #30, #23, la
 mer, le coût des mobs) est rassemblé dans **#64** (label `qa`).
 Ce qui a été reporté (#18, #27, #28) est listé
 dans `docs/jalons.md`, « Plus tard », et dans #49.
