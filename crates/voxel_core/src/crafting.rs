@@ -5,6 +5,7 @@
 //! dans n'importe quel ordre de pose).
 
 use crate::registry::{ContentId, Recipe, Registry};
+use crate::slots::Slot;
 
 /// La première recette (ordre du registre, donc déterministe) faite sur
 /// `station` dont les entrées sont exactement `items`. Rend l'entrée
@@ -34,13 +35,14 @@ pub fn without_station(registry: &Registry) -> impl Iterator<Item = (ContentId, 
         .filter(|(_, r)| r.station.is_none())
 }
 
-/// Les items que `recipe` consomme si les piles `have` suffisent, `None`
+/// Les items que `recipe` consomme si les cases `have` suffisent, `None`
 /// sinon.
-pub fn inputs_from(registry: &Registry, recipe: &Recipe, have: &[(ContentId, u32)]) -> Option<Vec<ContentId>> {
+pub fn inputs_from(registry: &Registry, recipe: &Recipe, have: &[Slot]) -> Option<Vec<ContentId>> {
     let need: Vec<ContentId> = recipe.inputs.iter().map(|s| registry.lookup(s)).collect::<Option<_>>()?;
     let enough = need.iter().all(|id| {
         let wanted = need.iter().filter(|n| *n == id).count() as u32;
-        have.iter().any(|&(c, n)| c == *id && n >= wanted)
+        // Une entrée peut être répartie sur plusieurs cases (#88).
+        have.iter().flatten().filter(|&&(c, _)| c == *id).map(|&(_, n)| n).sum::<u32>() >= wanted
     });
     enough.then_some(need)
 }
@@ -90,8 +92,8 @@ mod tests {
         assert_eq!(listed.len(), 1, "la lampe se fait sur l'établi : pas listée");
         let (product, recipe) = listed[0];
         assert_eq!(product, bench);
-        assert_eq!(inputs_from(&reg, recipe, &[(stone, 2)]), None, "il manque une pierre");
-        assert_eq!(inputs_from(&reg, recipe, &[(bench, 1), (stone, 5)]), Some(vec![stone; 3]));
+        assert_eq!(inputs_from(&reg, recipe, &[Some((stone, 2))]), None, "il manque une pierre");
+        assert_eq!(inputs_from(&reg, recipe, &[Some((bench, 1)), None, Some((stone, 2)), Some((stone, 1))]), Some(vec![stone; 3]));
         // Une recette à station ne se fait pas depuis l'inventaire, et
         // l'inverse : la recette de l'établi ne se fait pas sur l'établi.
         assert_eq!(find(&reg, bench, &[stone, stone, stone]), None);

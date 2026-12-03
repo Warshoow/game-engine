@@ -160,6 +160,8 @@ pub fn save_on_leave(state: WorldState) {
 /// Remet le joueur où il était (après `spawn_player`, qui le pose sur le
 /// terrain d'un monde neuf).
 pub fn restore_player(
+    mut commands: Commands,
+    game: Res<GameWorld>,
     save: Option<Res<WorldSave>>,
     mut inventory: ResMut<Inventory>,
     rules: Res<SurvivalRules>,
@@ -183,7 +185,10 @@ pub fn restore_player(
     if let Ok(mut cam) = camera.single_mut() {
         cam.rotation = Quat::from_rotation_x(state.pitch);
     }
-    inventory.restore(state.inventory, state.selected);
+    // Une save d'avant #88, ou des cases moins nombreuses : le reste tombe.
+    for (id, n) in inventory.restore(&game.world.registry, state.inventory, state.selected) {
+        crate::items::drop_items(&mut commands, id, n, crate::inventory::player_center(&player));
+    }
 }
 
 /// Refait apparaître les items au sol sauvés.

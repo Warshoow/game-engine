@@ -9,6 +9,10 @@
 // Daylight((min, max)), Not(condition). Les blocs déclarent `touching`,
 // la nourriture `eaten` (dans core.ron). Les mobs ont leurs jauges dans
 // `vitals` de leur entrée, de même forme que ce fichier.
+//
+// `inventory` : les cases du joueur (#88), dont les `hotbar` premières
+// forment la barre du bas ; absent : 36 et 9. Une pile y est limitée par
+// le `max_stack` de son entrée (core.ron).
 (
     gauges: [
         (name: "health", max: 20.0, bar: Some((color: (0.85, 0.15, 0.15)))),
@@ -30,4 +34,5 @@
     // Le coup de la main nue sur un mob (#68) : variations de ses jauges,
     // recul en m/s. Un item tenu qui déclare `hit` le remplace.
     hand: Some((change: [("health", -1.0)], push: 3.0)),
+    inventory: (slots: 36, hotbar: 9),
 )

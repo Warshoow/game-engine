@@ -1,88 +1,140 @@
-//! Inventaire du joueur et barre d'inventaire (jalon 1, #9).
+//! Inventaire du joueur et barre d'inventaire (jalon 1, #9 ; cases, #88).
 //!
 //! L'inventaire tient des `ContentId` du registre : n'importe quelle entrée
-//! (un bloc s'y range lui-même, sans item « double »). Une pile par entrée,
-//! dans l'ordre de première obtention, sans limite de taille. Après la
-//! dernière pile, une case **main vide** (les règles `EmptyHand`, §3.6).
+//! (un bloc s'y range lui-même, sans item « double »). Des cases en nombre
+//! fixe (`inventory` de `survival.ron`), chacune vide ou une pile limitée à
+//! la pile maximale de l'entrée (§3.3). Les premières forment la barre du
+//! bas ; une case vide choisie est la **main vide** (règles `EmptyHand`,
+//! §3.6). Plein : l'item ramassé reste au sol, le reste d'un don tombe.
 //!
 //! La barre est **réflexive du registre** (§3.11) : icône (calculée par le
 //! moteur, #70) et nom viennent de l'entrée, l'UI ne connaît aucun bloc.
 
 use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 
 use voxel_core::crafting;
 use voxel_core::registry::{ContentId, Kind, Registry};
+use voxel_core::slots::{self, Slot};
+use voxel_core::survival::InventorySize;
 
-use crate::player::CursorCaptured;
+use crate::items;
+use crate::player::{CursorCaptured, Player, PLAYER_HEIGHT_M};
 use crate::ui;
 use crate::{GameWorld, HeldBlockText};
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct Inventory {
-    slots: Vec<(ContentId, u32)>,
-    /// Dans `0..=slots.len()` ; `slots.len()` = la main vide.
+    slots: Vec<Slot>,
+    /// Les `hotbar` premières cases forment la barre du bas.
+    hotbar: usize,
+    /// Dans `0..hotbar`.
     selected: usize,
+    /// La pile tenue par la souris dans la fenêtre d'inventaire.
+    held: Slot,
+}
+
+impl Default for Inventory {
+    fn default() -> Self {
+        Self::new(InventorySize::default())
+    }
 }
 
 impl Inventory {
-    pub fn add(&mut self, id: ContentId) {
-        match self.slots.iter_mut().find(|(c, _)| *c == id) {
-            Some((_, n)) => *n += 1,
-            None => {
-                // Main vide choisie exprès : elle le reste (la nouvelle pile
-                // s'insère avant elle). Inventaire vide : le premier item
-                // ramassé passe en main.
-                if self.selected == self.slots.len() && !self.slots.is_empty() {
-                    self.selected += 1;
-                }
-                self.slots.push((id, 1));
-            }
-        }
+    pub fn new(size: InventorySize) -> Self {
+        Self { slots: vec![None; size.slots as usize], hotbar: size.hotbar as usize, selected: 0, held: None }
+    }
+
+    /// Range `n` exemplaires de `id` ; rend ce qui n'a pas tenu.
+    pub fn add(&mut self, registry: &Registry, id: ContentId, n: u32) -> u32 {
+        slots::add(&mut self.slots, registry, id, n)
     }
 
     /// L'entrée en main ; `None` = main vide.
     pub fn selected(&self) -> Option<ContentId> {
-        self.slots.get(self.selected).map(|&(id, _)| id)
+        self.slots[self.selected].map(|(id, _)| id)
     }
 
-    /// Retire un exemplaire de l'entrée en main. Une pile vide disparaît ;
-    /// la sélection passe à la case suivante (au pire la main vide).
+    /// Retire un exemplaire de la case en main ; vidée, elle devient la
+    /// main vide.
     pub fn take_selected(&mut self) {
-        if let Some(id) = self.selected() {
-            self.remove(id);
-        }
-    }
-
-    /// Retire un exemplaire de `id`. Une pile vide disparaît ; la sélection
-    /// reste sur la même entrée (ou passe à la suivante si c'était elle).
-    pub fn remove(&mut self, id: ContentId) {
-        let Some(i) = self.slots.iter().position(|&(c, _)| c == id) else { return };
-        self.slots[i].1 -= 1;
-        if self.slots[i].1 == 0 {
-            self.slots.remove(i);
-            if i < self.selected {
-                self.selected -= 1;
+        let slot = &mut self.slots[self.selected];
+        if let Some((_, n)) = slot {
+            *n -= 1;
+            if *n == 0 {
+                *slot = None;
             }
         }
     }
 
-    /// Piles et case choisie, pour la save.
-    pub fn to_save(&self) -> (Vec<(ContentId, u32)>, usize) {
-        (self.slots.clone(), self.selected)
+    /// Retire un exemplaire de `id`, de la dernière case qui en tient.
+    pub fn remove(&mut self, id: ContentId) {
+        slots::remove(&mut self.slots, id);
     }
 
-    /// Inventaire relu dans une save.
-    pub fn restore(&mut self, slots: Vec<(ContentId, u32)>, selected: usize) {
-        self.selected = selected.min(slots.len());
-        self.slots = slots;
+    /// Cases et case choisie, pour la save. La pile tenue par la souris y
+    /// retourne (au-delà des cases si elles sont pleines : la relecture la
+    /// fera tomber).
+    pub fn to_save(&self) -> (Vec<Slot>, usize) {
+        let mut cases = self.slots.clone();
+        if self.held.is_some() {
+            match cases.iter_mut().find(|s| s.is_none()) {
+                Some(free) => *free = self.held,
+                None => cases.push(self.held),
+            }
+        }
+        (cases, self.selected)
     }
 
-    /// Décale la sélection, cyclique sur les piles + la main vide (`step` = ±1).
+    /// Inventaire relu dans une save : chaque pile à sa place si elle y
+    /// tient (case existante, pile maximale respectée), sinon rangée
+    /// ailleurs. Rend ce qui ne tient plus, à faire tomber.
+    pub fn restore(&mut self, registry: &Registry, saved: Vec<Slot>, selected: usize) -> Vec<(ContentId, u32)> {
+        self.slots.fill(None);
+        self.held = None;
+        self.selected = selected.min(self.hotbar - 1);
+        let mut moved = Vec::new();
+        for (i, slot) in saved.into_iter().enumerate() {
+            let Some((id, n)) = slot else { continue };
+            match self.slots.get_mut(i) {
+                Some(case) if n <= registry.max_stack(id) => *case = Some((id, n)),
+                _ => moved.push((id, n)),
+            }
+        }
+        moved.into_iter().map(|(id, n)| (id, self.add(registry, id, n))).filter(|&(_, left)| left > 0).collect()
+    }
+
+    /// Vide tout l'inventaire (mort) et rend ce qu'il tenait.
+    pub fn take_all(&mut self) -> Vec<(ContentId, u32)> {
+        let all = self.slots.iter().chain([&self.held]).flatten().copied().collect();
+        self.slots.fill(None);
+        self.held = None;
+        all
+    }
+
+    /// Décale la sélection, cyclique sur la barre (`step` = ±1).
     pub fn scroll(&mut self, step: isize) {
-        let n = self.slots.len() as isize + 1;
-        self.selected = (self.selected as isize + step).rem_euclid(n) as usize;
+        self.selected = (self.selected as isize + step).rem_euclid(self.hotbar as isize) as usize;
     }
+
+    /// Clic sur la case `i` de la fenêtre d'inventaire.
+    fn click(&mut self, i: usize, registry: &Registry) {
+        if let Some(slot) = self.slots.get_mut(i) {
+            slots::click(slot, &mut self.held, registry);
+        }
+    }
+}
+
+/// Range `n` exemplaires de `id` ; ce qui ne tient pas tombe au sol, au
+/// centre du joueur. Pour ce que le joueur reçoit (fabrication, `/give`, G).
+pub fn give(commands: &mut Commands, inventory: &mut Inventory, registry: &Registry, player: &Player, id: ContentId, n: u32) {
+    let left = inventory.add(registry, id, n);
+    items::drop_items(commands, id, left, player_center(player));
+}
+
+pub fn player_center(player: &Player) -> Vec3 {
+    player.feet() + Vec3::Y * PLAYER_HEIGHT_M / 2.0
 }
 
 /// Molette : change l'entrée en main.
@@ -95,6 +147,119 @@ pub fn scroll_selection(
     let scroll: f32 = wheel.read().map(|w| w.y).sum();
     if captured.0 && scroll != 0.0 {
         inventory.scroll(if scroll > 0.0 { 1 } else { -1 });
+    }
+}
+
+/// Fenêtre d'inventaire (#88), touche E : toutes les cases, la barre en
+/// bas. Le coffre (#82) la reprendra.
+#[derive(Component)]
+pub struct InventoryWindow;
+
+/// La case `n` de l'inventaire, dans la fenêtre.
+#[derive(Component)]
+pub struct SlotButton(usize);
+
+/// La pile tenue par la souris, qui suit le curseur.
+#[derive(Component)]
+#[require(crate::menu::InWorld)]
+pub struct HeldStack;
+
+/// Touche E : ouvre ou ferme la fenêtre d'inventaire.
+pub fn toggle_inventory_window(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    opened: Query<Entity, With<ui::GameWindow>>,
+    window: Query<Entity, With<InventoryWindow>>,
+) {
+    if !keys.just_pressed(KeyCode::KeyE) {
+        return;
+    }
+    match window.single() {
+        Ok(window) => commands.entity(window).despawn(),
+        Err(_) => {
+            let window = ui::open(&mut commands, &opened, "Inventaire");
+            commands.entity(window).insert(InventoryWindow);
+        }
+    }
+}
+
+/// Remplit la fenêtre à son ouverture et quand l'inventaire change : les
+/// cases hors barre par rangées de la largeur de la barre, puis la barre.
+pub fn fill_inventory_window(
+    mut commands: Commands,
+    game: Res<GameWorld>,
+    inventory: Res<Inventory>,
+    icons: Res<ui::Icons>,
+    window: Query<(Entity, Ref<InventoryWindow>)>,
+    grids: Query<Entity, With<SlotGrid>>,
+    held: Query<Entity, With<HeldStack>>,
+) {
+    let Ok((window, added)) = window.single() else { return };
+    if !added.is_added() && !inventory.is_changed() && !icons.is_changed() {
+        return;
+    }
+    grids.iter().chain(&held).for_each(|e| commands.entity(e).despawn());
+    let registry = &game.world.registry;
+    let row = |n| Node { display: Display::Grid, grid_template_columns: RepeatedGridTrack::px(n, 44.0), column_gap: Val::Px(4.0), row_gap: Val::Px(4.0), ..default() };
+    let width = inventory.hotbar as u16;
+    commands.entity(window).with_children(|w| {
+        let (bar, rest) = inventory.slots.split_at(inventory.hotbar);
+        for (cases, first) in [(rest, inventory.hotbar), (bar, 0)] {
+            w.spawn((SlotGrid, row(width))).with_children(|grid| {
+                for (k, slot) in cases.iter().enumerate() {
+                    let mut case = match *slot {
+                        Some((id, n)) => grid.spawn(ui::slot(registry, &icons, id, n, Color::BLACK)),
+                        None => grid.spawn(ui::empty_slot(Color::BLACK)),
+                    };
+                    case.insert((SlotButton(first + k), Button));
+                }
+            });
+        }
+    });
+    if let Some((id, n)) = inventory.held {
+        commands.spawn((HeldStack, ui::slot(registry, &icons, id, n, Color::WHITE), GlobalZIndex(10), Pickable::IGNORE));
+    }
+}
+
+/// Une grille de cases de la fenêtre d'inventaire.
+#[derive(Component)]
+pub struct SlotGrid;
+
+/// Clic sur une case : prend, pose, complète ou échange (`slots::click`).
+pub fn click_slot(game: Res<GameWorld>, mut inventory: ResMut<Inventory>, clicked: Query<(&Interaction, &SlotButton), Changed<Interaction>>) {
+    for (interaction, &SlotButton(i)) in &clicked {
+        if *interaction == Interaction::Pressed {
+            inventory.click(i, &game.world.registry);
+        }
+    }
+}
+
+/// La pile tenue suit le curseur ; fenêtre fermée (E, Échap, une autre
+/// fenêtre), elle retourne dans l'inventaire, et ce qui ne tient pas tombe.
+pub fn follow_or_put_back_held(
+    mut commands: Commands,
+    game: Res<GameWorld>,
+    mut inventory: ResMut<Inventory>,
+    window: Query<(), With<InventoryWindow>>,
+    cursor: Query<&Window, With<PrimaryWindow>>,
+    mut held: Query<(Entity, &mut Node), With<HeldStack>>,
+    player: Query<&Player>,
+) {
+    if window.is_empty() {
+        if let Some((id, n)) = inventory.held.take() {
+            let left = inventory.add(&game.world.registry, id, n);
+            if let Ok(player) = player.single() {
+                items::drop_items(&mut commands, id, left, player_center(player));
+            }
+        }
+        held.iter().for_each(|(e, _)| commands.entity(e).despawn());
+        return;
+    }
+    let Some(at) = cursor.single().ok().and_then(Window::cursor_position) else { return };
+    for (_, mut node) in &mut held {
+        node.position_type = PositionType::Absolute;
+        node.left = Val::Px(at.x - 22.0);
+        node.top = Val::Px(at.y - 22.0);
     }
 }
 
@@ -180,13 +345,17 @@ pub fn fill_craft_menu(
     });
 }
 
-/// Clic sur une recette faisable : consomme ses entrées, ajoute le produit.
-/// Le menu reste ouvert (l'inventaire change → il se remplit à nouveau).
+/// Clic sur une recette faisable : consomme ses entrées, ajoute le produit
+/// (ce qui ne tient pas tombe). Le menu reste ouvert (l'inventaire change →
+/// il se remplit à nouveau).
 pub fn click_recipe(
+    mut commands: Commands,
     game: Res<GameWorld>,
     mut inventory: ResMut<Inventory>,
+    player: Query<&Player>,
     clicked: Query<(&Interaction, &RecipeButton), Changed<Interaction>>,
 ) {
+    let Ok(player) = player.single() else { return };
     for (interaction, &RecipeButton(n)) in &clicked {
         if *interaction != Interaction::Pressed {
             continue;
@@ -195,7 +364,7 @@ pub fn click_recipe(
         let Some((product, recipe)) = crafting::without_station(registry).nth(n) else { continue };
         let Some(used) = crafting::inputs_from(registry, recipe, &inventory.slots) else { continue };
         used.into_iter().for_each(|id| inventory.remove(id));
-        (0..recipe.count).for_each(|_| inventory.add(product));
+        give(&mut commands, &mut inventory, registry, player, product, recipe.count);
     }
 }
 
@@ -204,16 +373,20 @@ pub fn click_recipe(
 /// essayer un contenu qui n'existe pas dans le monde généré. Découvert dans
 /// le registre, aucune liste en dur.
 pub fn give_all_blocks(
+    mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     game: Res<GameWorld>,
     mut inventory: ResMut<Inventory>,
+    player: Query<&Player>,
 ) {
+    let Ok(player) = player.single() else { return };
     if !keys.just_pressed(KeyCode::KeyG) {
         return;
     }
-    for (id, entry) in game.world.registry.iter() {
+    let registry = &game.world.registry;
+    for (id, entry) in registry.iter() {
         if entry.block().is_some_and(|b| b.solid || b.liquid.is_some()) || entry.entity().is_some() {
-            inventory.add(id);
+            give(&mut commands, &mut inventory, registry, player, id, 1);
         }
     }
 }
@@ -254,28 +427,19 @@ pub fn update_hotbar(
     if let Ok(mut text) = held_text.single_mut() {
         text.0 = match inventory.selected() {
             Some(id) => format!("en main : {}", identifier(registry, id)),
-            None if inventory.slots.is_empty() => "inventaire vide : casse des blocs".to_string(),
+            None if inventory.slots.iter().all(Option::is_none) => "inventaire vide : casse des blocs".to_string(),
             None => "main vide".to_string(),
         };
     }
     let Ok(root) = root.single() else { return };
     commands.entity(root).despawn_children().with_children(|bar| {
-        for (i, &(id, count)) in inventory.slots.iter().enumerate() {
+        for (i, slot) in inventory.slots[..inventory.hotbar].iter().enumerate() {
             let border = if i == inventory.selected { Color::WHITE } else { Color::BLACK };
-            bar.spawn(ui::slot(registry, &icons, id, count, border));
+            match *slot {
+                Some((id, count)) => bar.spawn(ui::slot(registry, &icons, id, count, border)),
+                None => bar.spawn(ui::empty_slot(border)),
+            };
         }
-        // La case main vide, après les piles.
-        let border = if inventory.selected == inventory.slots.len() { Color::WHITE } else { Color::BLACK };
-        bar.spawn((
-            Node {
-                width: Val::Px(44.0),
-                height: Val::Px(44.0),
-                border: UiRect::all(Val::Px(3.0)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.3)),
-            BorderColor::all(border),
-        ));
     });
 }
 
@@ -295,50 +459,58 @@ pub fn color(registry: &Registry, id: ContentId) -> Color {
 mod tests {
     use super::*;
 
-    const A: ContentId = ContentId(1);
-    const B: ContentId = ContentId(2);
+    fn registry() -> (Registry, ContentId, ContentId) {
+        let reg = Registry::from_ron(
+            r#"[
+                (identifier: "t:stone", kind: Block((solid: true, color: (1.0, 1.0, 1.0)))),
+                (identifier: "t:egg", kind: Block((solid: true, color: (1.0, 1.0, 1.0))), max_stack: Some(16)),
+            ]"#,
+        )
+        .unwrap();
+        let (a, b) = (reg.lookup("t:stone").unwrap(), reg.lookup("t:egg").unwrap());
+        (reg, a, b)
+    }
 
     #[test]
-    fn stacks_take_and_selection_stay_consistent() {
-        let mut inv = Inventory::default();
+    fn hotbar_slots_and_empty_hand() {
+        let (reg, a, b) = registry();
+        let mut inv = Inventory::new(InventorySize { slots: 4, hotbar: 2 });
         assert_eq!(inv.selected(), None);
         inv.take_selected(); // main vide : sans effet
 
-        inv.add(A); // inventaire vide : le premier item passe en main
-        assert_eq!(inv.selected(), Some(A));
-        inv.add(B);
-        inv.add(A);
-        assert_eq!(inv.slots, vec![(A, 2), (B, 1)]);
+        assert_eq!(inv.add(&reg, a, 1), 0);
+        assert_eq!(inv.selected(), Some(a));
+        assert_eq!(inv.add(&reg, b, 20), 0, "16 œufs, puis une seconde case");
+        assert_eq!(inv.slots, vec![Some((a, 1)), Some((b, 16)), Some((b, 4)), None]);
 
         inv.scroll(1);
-        assert_eq!(inv.selected(), Some(B));
-        inv.take_selected(); // B épuisé : la case disparaît, on tombe sur la main vide
-        assert_eq!(inv.slots, vec![(A, 2)]);
+        assert_eq!(inv.selected(), Some(b));
+        inv.scroll(1); // cyclique sur la barre seule
+        assert_eq!(inv.selected(), Some(a));
+        inv.take_selected(); // case vidée : main vide, la sélection reste
         assert_eq!(inv.selected(), None);
-
-        inv.scroll(1); // cyclique : main vide → A
-        assert_eq!(inv.selected(), Some(A));
-        inv.scroll(-1);
-        assert_eq!(inv.selected(), None);
+        assert_eq!(inv.add(&reg, a, 64 * 3), 64, "deux cases libres : 128 pierres");
     }
 
     #[test]
-    fn removing_another_stack_keeps_the_selection() {
-        let mut inv = Inventory::default();
-        inv.add(A);
-        inv.add(B);
-        inv.scroll(1);
-        inv.remove(A); // pile avant la sélection : B reste en main
-        assert_eq!(inv.selected(), Some(B));
+    fn restore_cuts_old_stacks_and_returns_what_no_longer_fits() {
+        let (reg, a, b) = registry();
+        let mut inv = Inventory::new(InventorySize { slots: 3, hotbar: 2 });
+        // Save d'avant #88 : une pile par entrée, sans limite.
+        let left = inv.restore(&reg, vec![Some((a, 100)), Some((b, 3)), None, Some((b, 30))], 5);
+        assert_eq!(inv.slots, vec![Some((a, 64)), Some((b, 16)), Some((a, 36))]);
+        assert_eq!(left, vec![(b, 17)], "plus de case pour le reste des œufs");
+        assert_eq!(inv.selected, 1);
     }
 
     #[test]
-    fn empty_hand_stays_empty_when_picking_up() {
-        let mut inv = Inventory::default();
-        inv.add(A);
-        inv.scroll(1); // main vide choisie exprès
-        inv.add(B);
-        assert_eq!(inv.selected(), None);
-        assert_eq!(inv.slots, vec![(A, 1), (B, 1)]);
+    fn held_stack_is_saved_and_dropped_on_death() {
+        let (reg, a, _) = registry();
+        let mut inv = Inventory::new(InventorySize { slots: 2, hotbar: 1 });
+        inv.add(&reg, a, 5);
+        inv.click(0, &reg); // la pile passe sur la souris
+        assert_eq!(inv.to_save(), (vec![Some((a, 5)), None], 0));
+        assert_eq!(inv.take_all(), vec![(a, 5)]);
+        assert_eq!(inv.to_save(), (vec![None, None], 0));
     }
 }

@@ -110,7 +110,7 @@ pub fn run_command(
         }
         Ok(Command::Give(id, n)) => match registry.lookup(&id) {
             Some(content) => {
-                (0..n).for_each(|_| inventory.add(content));
+                crate::inventory::give(&mut commands, &mut inventory, registry, &player, content, n);
                 format!("{n} × {id} donnés")
             }
             None => format!("entrée inconnue : « {id} »"),

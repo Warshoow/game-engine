@@ -48,7 +48,8 @@ cargo run
 | Left click | enter FPS mode / break a block |
 | Right click | use the targeted block if it has a `Used` rule, otherwise place the held block |
 | Shift + right click | always place |
-| Mouse wheel | change the held block (the last slot is an empty hand) |
+| Mouse wheel | change the held slot of the bottom bar (an empty slot is an empty hand) |
+| E | inventory window: click a stack to take it, click a slot to put it down (Esc closes) |
 | WASD + Space | move / jump |
 | F | fullscreen |
 | C | crafting menu: recipes without a station, click one to craft it (Esc closes) |
@@ -93,7 +94,9 @@ of the list, press **R** in game and it exists, no restart. An error in the
 file is shown on screen and the game keeps its current content. `drops` says
 what a block gives when broken (absent: itself; `Some([])`: nothing).
 `max_stack` caps how many of an entry fit in one slot (absent: 64).
-`storage: Some(9)` gives a block 9 slots (the workbench).
+`storage: Some(9)` gives a block 9 slots (the workbench). The player has
+`inventory: (slots: 36, hotbar: 9)` in `survival.ron`; when it is full,
+items stay on the ground and crafted items fall at the player's feet.
 `rules` gives a block behaviour as data: `(on: Used, when: [Holding("…")],
 then: [ReplaceSelf("…"), Drop("…")])` — see `crates/voxel_core/src/rules.rs`
 and the lamp in `core.ron`. Blocks can change on their own: `on: After(60.0)`

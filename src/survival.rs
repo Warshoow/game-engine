@@ -8,7 +8,6 @@ use voxel_core::save::Save;
 use voxel_core::survival::{Show, Survival, Vitals};
 
 use crate::inventory::Inventory;
-use crate::items::{DroppedItem, ItemVisual};
 use crate::player::{Player, EYE_HEIGHT_M, PLAYER_HEIGHT_M, PLAYER_WIDTH_M};
 use crate::sky::{HourShift, WorldSky};
 use crate::ui::{self, GameWindow};
@@ -67,13 +66,9 @@ pub fn step_vitals(
     }
     let keep = rules.0.death.as_ref().is_some_and(|d| d.keep_inventory);
     if !keep {
-        let (slots, _) = inventory.to_save();
-        inventory.restore(Vec::new(), 0);
-        let center = player.feet() + Vec3::Y * PLAYER_HEIGHT_M / 2.0;
-        for (id, count) in slots {
-            for _ in 0..count {
-                commands.spawn((DroppedItem::new(id, center), ItemVisual(id)));
-            }
+        let center = crate::inventory::player_center(&player);
+        for (id, count) in inventory.take_all() {
+            crate::items::drop_items(&mut commands, id, count, center);
         }
     }
     let (yaw, pitch) = player.look();

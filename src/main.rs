@@ -247,6 +247,7 @@ fn main() {
                 (
                     inventory::give_all_blocks,
                     inventory::toggle_craft_menu,
+                    inventory::toggle_inventory_window,
                     generate::toggle_generate_window,
                     console::open_console,
                 )
@@ -257,6 +258,11 @@ fn main() {
                 generate::show_status.after(generate::finish_generation),
                 inventory::fill_craft_menu.after(inventory::toggle_craft_menu),
                 inventory::click_recipe,
+                (
+                    inventory::fill_inventory_window.after(inventory::toggle_inventory_window),
+                    inventory::click_slot,
+                    inventory::follow_or_put_back_held.after(inventory::fill_inventory_window),
+                ),
                 ui::close_on_escape,
                 inventory::update_hotbar.after(inventory::scroll_selection),
                 survival::update_bars,
@@ -423,6 +429,7 @@ fn load_world(
 
     commands.insert_resource(icons);
     commands.insert_resource(sky::WorldSky(sky));
+    commands.insert_resource(inventory::Inventory::new(rules.inventory));
     commands.insert_resource(survival::SurvivalRules(rules));
     commands.insert_resource(audio::AmbienceRules(ambience));
     commands.insert_resource(save::ChunkWriter::new(save.clone()));
@@ -431,7 +438,6 @@ fn load_world(
     commands.insert_resource(DirtyChunks::default());
     commands.insert_resource(Meshing::default());
     commands.insert_resource(streaming::Generating::default());
-    commands.insert_resource(inventory::Inventory::default());
     commands.insert_resource(items::StorageChanged::default());
     commands.insert_resource(content::ReloadStatus::default());
     commands.insert_resource(content::Incoming::default());
@@ -462,7 +468,7 @@ fn spawn_hud(mut commands: Commands) {
     ));
     commands.spawn((
         menu::InWorld,
-        Text::new("Clic gauche : jouer · Échap : pause · F : plein écran\nWASD/Espace : bouger · gauche : casser/frapper · droit : utiliser/poser/manger · Maj+droit : poser · molette : bloc · C : fabriquer (menu) · I : générer un bloc (IA) · R : recharger le contenu · G : un de chaque bloc (debug) · T : console (debug) · F1-F4 : effets"),
+        Text::new("Clic gauche : jouer · Échap : pause · F : plein écran\nWASD/Espace : bouger · gauche : casser/frapper · droit : utiliser/poser/manger · Maj+droit : poser · molette : case de la barre · E : inventaire · C : fabriquer (menu) · I : générer un bloc (IA) · R : recharger le contenu · G : un de chaque bloc (debug) · T : console (debug) · F1-F4 : effets"),
         Node {
             position_type: PositionType::Absolute,
             left: Val::Px(12.0),

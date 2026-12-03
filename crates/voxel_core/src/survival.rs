@@ -20,6 +20,7 @@ const MAX_GAUGES: usize = 32;
 const MAX_RULES: usize = 128;
 pub(crate) const MAX_PER_RULE: usize = 16;
 const MAX_PUSH_M_S: f32 = 30.0;
+const MAX_SLOTS: u32 = 256;
 
 /// Distance à laquelle un bloc solide compte comme touché (un cactus contre
 /// lequel on marche : la collision arrête le corps juste avant lui).
@@ -135,6 +136,23 @@ pub struct Survival {
     /// Le coup de la main nue (#68) ; absent : elle ne frappe pas.
     #[serde(default)]
     pub hand: Option<Hit>,
+    /// Les cases de l'inventaire du joueur (#88).
+    #[serde(default)]
+    pub inventory: InventorySize,
+}
+
+/// Cases de l'inventaire du joueur (#88) : `slots` en tout, dont les
+/// `hotbar` premières forment la barre du bas (la molette les parcourt).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+pub struct InventorySize {
+    pub slots: u32,
+    pub hotbar: u32,
+}
+
+impl Default for InventorySize {
+    fn default() -> Self {
+        Self { slots: 36, hotbar: 9 }
+    }
 }
 
 impl Survival {
@@ -178,6 +196,10 @@ impl Survival {
     pub(crate) fn invalid(&self) -> Option<String> {
         if self.gauges.len() > MAX_GAUGES || self.rules.len() > MAX_RULES {
             return Some(format!("{MAX_GAUGES} jauges et {MAX_RULES} règles au plus"));
+        }
+        let InventorySize { slots, hotbar } = self.inventory;
+        if !(1..=slots).contains(&hotbar) || slots > MAX_SLOTS {
+            return Some(format!("inventory : 1 ≤ hotbar ≤ slots ≤ {MAX_SLOTS}"));
         }
         for (i, g) in self.gauges.iter().enumerate() {
             if g.name.is_empty() || self.index(&g.name) != Some(i) {
@@ -665,6 +687,8 @@ mod tests {
             ("(gauges: [(name: \"a\", max: 1.0)], rules: [(when: [Daylight((1.0, 0.0))], change: [])])", "plage"),
             ("(gauges: [(name: \"a\", max: 1.0)], death: Some((gauge: \"b\")))", "inconnue"),
             ("(gauges: [(name: \"a\", max: 1.0)], fall: Some((gauge: \"a\", safe: -1.0, per_m: 1.0)))", "fall"),
+            ("(inventory: (slots: 4, hotbar: 9))", "hotbar"),
+            ("(inventory: (slots: 4, hotbar: 0))", "hotbar"),
         ] {
             let err = Survival::from_ron(text).unwrap_err();
             assert!(err.contains(needle), "{text} → {err}");
@@ -676,5 +700,6 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/content/survival.ron");
         let s = Survival::from_ron(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert!(s.death.is_some());
+        assert_eq!(s.inventory, InventorySize { slots: 36, hotbar: 9 });
     }
 }

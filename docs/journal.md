@@ -1648,3 +1648,27 @@ case vide, et servira à l'inventaire. Le fichier de chunk passe en `VXC2`
 (entrée et nombre par case). Un chunk `VXC1` se relit sans le registre :
 un item par case suffit, l'établi n'a jamais tenu plus d'items que de
 cases. Effet visible : l'établi montre un cube par case, plus un par item.
+
+## 2026-12-03 — Inventaire du joueur en cases (#88)
+
+Deuxième ticket du coffre. Fini l'inventaire illimité à une pile par
+entrée : 36 cases, dont les 9 premières forment la barre. Le nombre est
+dans `survival.ron`, le fichier qui décrit déjà le joueur ; absent, 36 et
+9. Une case vide de la barre sert de main vide, il n'y a plus de case
+« main vide » à part.
+
+La fenêtre E est construite pour que le coffre la reprenne : le clic sur
+une case est une fonction pure de `voxel_core` (`slots::click` : prendre,
+poser, compléter, échanger), testée sans fenêtre. La pile tenue par la
+souris vit dans l'inventaire, pas dans l'UI : la save l'y range, la mort
+la fait tomber avec le reste, et fermer la fenêtre (E, Échap, une autre
+fenêtre) la remet dans les cases, un seul système s'en charge.
+
+Inventaire plein : l'item au sol reste au sol, réessayé à chaque tick
+(rien à garder en plus) ; ce que le joueur reçoit (fabrication, `/give`,
+G) passe par `inventory::give`, qui fait tomber le reste. Les saves
+d'avant se relisent : une case par ancienne pile, puis toute pile trop
+grosse est recoupée et rangée ailleurs, et ce qui ne tient pas tombe aux
+pieds du joueur. Essayé sous WSL sur une copie de `saves/world` : 150
+terres relues en 64 + 64 + 22, fenêtre, pile qui suit la souris, save
+réécrite au nouveau format.

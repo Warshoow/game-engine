@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::chunk::{Chunk, ChunkPos};
 use crate::registry::{read_saved_sounds, ContentId, Registry, SavedSound, SoundFile};
 use crate::shape::Rotation;
+use crate::slots::Slot;
 use crate::world::{ChunkState, Timer, VoxelWorld};
 
 /// Version du format de save. À incrémenter à tout changement de format ;
@@ -56,14 +57,28 @@ pub struct PlayerSave {
     pub feet: [f32; 3],
     pub yaw: f32,
     pub pitch: f32,
-    /// Piles de l'inventaire, dans l'ordre.
-    pub inventory: Vec<(ContentId, u32)>,
-    /// Case choisie (`inventory.len()` = main vide).
+    /// Cases de l'inventaire, à leur place (#88). Le jeu les recale sur le
+    /// nombre de cases et les piles maximales du moment.
+    pub inventory: Vec<Slot>,
+    /// Case choisie dans la barre.
     pub selected: usize,
     /// Jauges (#33), par nom ; absentes d'une save plus ancienne : à leur
     /// départ.
     #[serde(default)]
     pub gauges: Vec<(String, f32)>,
+}
+
+/// Le joueur sauvé avant #88 : une pile par entrée, sans limite, et
+/// `selected == inventory.len()` pour la main vide.
+#[derive(Deserialize)]
+struct PlayerSaveV1 {
+    feet: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+    inventory: Vec<(ContentId, u32)>,
+    selected: usize,
+    #[serde(default)]
+    gauges: Vec<(String, f32)>,
 }
 
 /// Items au sol : entrée et position des pieds en mètres. La vitesse n'est
@@ -214,8 +229,16 @@ impl Save {
         self.write(name, text.as_bytes())
     }
 
+    /// Un joueur d'avant #88 se relit : une case par pile, dans l'ordre (la
+    /// main vide d'alors tombe sur la case vide qui suit).
     pub fn read_player(&self) -> Result<Option<PlayerSave>, String> {
-        self.read_ron("player.ron")
+        let e = match self.read_ron::<PlayerSave>("player.ron") {
+            Ok(player) => return Ok(player),
+            Err(e) => e,
+        };
+        let Ok(Some(old)) = self.read_ron::<PlayerSaveV1>("player.ron") else { return Err(e) };
+        let inventory = old.inventory.into_iter().map(Some).collect();
+        Ok(Some(PlayerSave { feet: old.feet, yaw: old.yaw, pitch: old.pitch, inventory, selected: old.selected, gauges: old.gauges }))
     }
 
     pub fn write_player(&self, player: &PlayerSave) -> Result<(), String> {
@@ -648,9 +671,14 @@ mod tests {
         assert_eq!(save.read_meta().unwrap(), Some(meta));
         assert_eq!(save.read_registry(FORMAT_VERSION).unwrap().lookup("t:bench"), Some(bench));
 
-        let player = PlayerSave { feet: [1.0, 2.0, 3.0], yaw: 0.5, pitch: -0.2, inventory: vec![(bench, 3)], selected: 1, gauges: vec![("health".into(), 7.5)] };
+        let player = PlayerSave { feet: [1.0, 2.0, 3.0], yaw: 0.5, pitch: -0.2, inventory: vec![Some((bench, 3)), None], selected: 1, gauges: vec![("health".into(), 7.5)] };
         save.write_player(&player).unwrap();
-        assert_eq!(save.read_player().unwrap(), Some(player));
+        assert_eq!(save.read_player().unwrap(), Some(player.clone()));
+        // Avant #88 : une pile par entrée, sans case vide.
+        let old = "(feet: (1.0, 2.0, 3.0), yaw: 0.5, pitch: -0.2, inventory: [((1), 300)], selected: 1, gauges: [(\"health\", 7.5)])";
+        save.write("player.ron", old.as_bytes()).unwrap();
+        let read = save.read_player().unwrap().unwrap();
+        assert_eq!((read.inventory, read.selected), (vec![Some((ContentId(1), 300))], 1));
 
         assert_eq!(save.read_items().unwrap(), vec![], "pas encore de fichier");
         let items = vec![(bench, [0.5, 4.0, -2.5])];

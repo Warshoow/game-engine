@@ -60,7 +60,16 @@ impl DroppedItem {
     }
 }
 
-/// Gravité + collision, puis ramassage. Tick fixe.
+/// Fait tomber `n` exemplaires de `id` depuis `center_m` (inventaire plein,
+/// mort).
+pub fn drop_items(commands: &mut Commands, id: ContentId, n: u32, center_m: Vec3) {
+    for _ in 0..n {
+        commands.spawn((DroppedItem::new(id, center_m), ItemVisual(id)));
+    }
+}
+
+/// Gravité + collision, puis ramassage (inventaire plein : l'item reste au
+/// sol). Tick fixe.
 pub fn simulate_items(
     mut commands: Commands,
     time: Res<Time>,
@@ -76,8 +85,9 @@ pub fn simulate_items(
         .map(|p| p.feet() + Vec3::Y * crate::player::PLAYER_HEIGHT_M / 2.0);
 
     for (entity, mut item) in &mut items {
-        if player_center.is_some_and(|c| c.distance(item.feet) <= PICKUP_RANGE_M) {
-            inventory.add(item.content);
+        if player_center.is_some_and(|c| c.distance(item.feet) <= PICKUP_RANGE_M)
+            && inventory.add(&game.world.registry, item.content, 1) == 0
+        {
             commands.entity(entity).despawn();
             continue;
         }

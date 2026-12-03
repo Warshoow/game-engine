@@ -151,3 +151,12 @@ pub fn slot(registry: &Registry, icons: &Icons, id: ContentId, count: u32, borde
         ],
     )
 }
+
+/// Case vide, même taille que [`slot`].
+pub fn empty_slot(border: Color) -> impl Bundle {
+    (
+        Node { width: Val::Px(44.0), height: Val::Px(44.0), border: UiRect::all(Val::Px(3.0)), ..default() },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.3)),
+        BorderColor::all(border),
+    )
+}
