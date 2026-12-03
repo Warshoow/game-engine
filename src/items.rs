@@ -141,8 +141,9 @@ pub struct StorageChanged(pub HashSet<[i64; 3]>);
 #[derive(Component)]
 pub struct StoredVisual([i64; 3]);
 
-/// Refait les cubes posés sur les blocs notés dans [`StorageChanged`] :
-/// une grille 3 × 3 sur la face du dessus, puis une couche au-dessus.
+/// Refait les cubes posés sur les blocs notés dans [`StorageChanged`], un
+/// par case pleine (#87) : une grille 3 × 3 sur la face du dessus, puis une
+/// couche au-dessus.
 // ponytail: les cubes restent affichés si le chunk est déchargé ; à lier au
 // streaming si ça se voit.
 pub fn show_stored(
@@ -162,7 +163,7 @@ pub fn show_stored(
     let size_m = 1.0 / game.world.voxels_per_meter();
     for v in changed.0.drain() {
         let top = (Vec3::new(v[0] as f32 + 0.5, v[1] as f32 + 1.0, v[2] as f32 + 0.5)) * size_m;
-        for (i, &id) in game.world.stored(v).unwrap_or_default().iter().enumerate() {
+        for (i, &(id, _)) in game.world.stored(v).unwrap_or_default().iter().flatten().enumerate() {
             let (layer, cell) = (i / 9, i % 9);
             let offset = Vec3::new(
                 (cell % 3) as f32 - 1.0,

@@ -1632,3 +1632,19 @@ avant la fermeture des fenêtres faisait appliquer les commandes entre les
 deux, et la fermeture refermait la pause tout juste ouverte. Sans ordre,
 les deux voient les fenêtres d'avant. Vu aussi en testant : la police par
 défaut de Bevy n'a pas les accents, tout le texte du jeu en souffre (#86).
+
+## 2026-12-03 — Piles limitées, conteneurs en cases (#87)
+
+Premier des trois tickets du coffre (#82). L'exploration recommandait une
+capacité comptée en items, sans pile maximale, comme l'inventaire du
+joueur. Warshow a refusé : sans pile maximale, ni un inventaire plein ni
+un coffre n'ont de sens ; le modèle de Minecraft est logique, une pile
+limitée dans tous les conteneurs, l'inventaire du joueur limité en cases,
+le coffre plus grand. Trop gros pour un ticket : découpé en piles (#87),
+inventaire en cases (#88), coffre (#82) ; options écartées dans #89.
+
+`storage` compte désormais des cases ; `slots::add` empile puis prend une
+case vide, et servira à l'inventaire. Le fichier de chunk passe en `VXC2`
+(entrée et nombre par case). Un chunk `VXC1` se relit sans le registre :
+un item par case suffit, l'établi n'a jamais tenu plus d'items que de
+cases. Effet visible : l'établi montre un cube par case, plus un par item.

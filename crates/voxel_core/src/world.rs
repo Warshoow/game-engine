@@ -16,6 +16,7 @@ use crate::light::{self, Light};
 use crate::liquids;
 use crate::registry::{ContentId, Liquid, Registry};
 use crate::rules;
+use crate::slots::{self, Slot};
 use crate::shape::{Cuboid, Rotation};
 
 /// Ticks fixes par seconde (§3.9). Les échéances des minuteurs sont sauvées
@@ -43,7 +44,7 @@ pub fn neighbors(v: [i64; 3]) -> [[i64; 3]; 6] {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChunkState {
     /// Block-entities (§3.3).
-    pub entities: Vec<([u32; 3], Vec<ContentId>)>,
+    pub entities: Vec<([u32; 3], Vec<Slot>)>,
     /// Minuteurs (#34).
     pub timers: Vec<([u32; 3], Timer)>,
     /// Niveau des liquides qui coulent (#28).
@@ -73,13 +74,13 @@ pub struct VoxelWorld {
     /// porte l'invariant, pas la discipline. Changer la densité = autre monde.
     voxels_per_meter: f32,
     chunks: HashMap<ChunkPos, Chunk>,
-    /// Block-entities (§3.3) : canal creux position voxel → items posés sur
-    /// le bloc. Seuls les blocs dont l'entrée déclare `storage` y ont une
+    /// Block-entities (§3.3) : canal creux position voxel → cases du bloc
+    /// (#87). Seuls les blocs dont l'entrée déclare `storage` y ont une
     /// ligne, créée à la pose, supprimée quand le voxel change.
     // ponytail: une map pour tout le monde, filtrée par chunk à la save
     // (scan de toute la map) ; par chunk si les établis se comptent par
     // milliers.
-    block_entities: HashMap<[i64; 3], Vec<ContentId>>,
+    block_entities: HashMap<[i64; 3], Vec<Slot>>,
     /// Chunks modifiés depuis le dernier [`Self::take_edited`] : à écrire
     /// dans la save.
     edited: HashSet<ChunkPos>,
@@ -326,7 +327,7 @@ impl VoxelWorld {
     }
 
     /// Les block-entities du chunk `pos`, en positions locales.
-    pub fn chunk_block_entities(&self, pos: ChunkPos) -> Vec<([u32; 3], Vec<ContentId>)> {
+    pub fn chunk_block_entities(&self, pos: ChunkPos) -> Vec<([u32; 3], Vec<Slot>)> {
         self.block_entities
             .iter()
             .filter_map(|(&v, items)| {
@@ -484,8 +485,8 @@ impl VoxelWorld {
         // c'est l'appelant qui les lance (`start_timers`), lui sait depuis
         // quand compter.
         self.timers.remove(&v);
-        if self.capacity(material).is_some() {
-            self.block_entities.insert(v, Vec::new());
+        if let Some(capacity) = self.capacity(material) {
+            self.block_entities.insert(v, vec![None; capacity as usize]);
         }
         self.edited.insert(pos);
         let ctx = light::Ctx { chunks: &self.chunks, registry: &self.registry, size: self.chunk_size, vpm: self.voxels_per_meter };
@@ -497,29 +498,35 @@ impl VoxelWorld {
         self.registry.get(id)?.block()?.storage
     }
 
-    /// Les items posés sur le bloc `v`, s'il a un état.
-    pub fn stored(&self, v: [i64; 3]) -> Option<&[ContentId]> {
+    /// Les cases du bloc `v`, s'il a un état.
+    pub fn stored(&self, v: [i64; 3]) -> Option<&[Slot]> {
         self.block_entities.get(&v).map(Vec::as_slice)
     }
 
-    /// Pose un item sur le bloc `v`. `false` si le bloc n'a pas d'état ou
-    /// s'il est plein.
+    /// Range un item dans le bloc `v` (§3.3, #87 : sur une pile de la même
+    /// entrée, sinon dans une case vide). `false` si le bloc n'a pas d'état
+    /// ou s'il est plein.
     pub fn store(&mut self, v: [i64; 3], item: ContentId) -> bool {
         let Some(capacity) = self.voxel(v).and_then(|id| self.capacity(id)) else { return false };
         let pos = self.split(v).0;
-        match self.block_entities.get_mut(&v) {
-            Some(items) if (items.len() as u32) < capacity => {
-                items.push(item);
-                self.edited.insert(pos);
-                true
-            }
-            _ => false,
+        let Some(cases) = self.block_entities.get_mut(&v) else { return false };
+        // Le contenu a pu agrandir `storage` depuis la pose.
+        if cases.len() < capacity as usize {
+            cases.resize(capacity as usize, None);
         }
+        let stored = slots::add(cases, &self.registry, item, 1) == 0;
+        if stored {
+            self.edited.insert(pos);
+        }
+        stored
     }
 
-    /// Vide le bloc `v` et rend son contenu (vide s'il n'a pas d'état).
+    /// Vide le bloc `v` et rend son contenu, un exemplaire par item (vide
+    /// s'il n'a pas d'état).
     pub fn take_stored(&mut self, v: [i64; 3]) -> Vec<ContentId> {
-        let items = self.block_entities.get_mut(&v).map(std::mem::take).unwrap_or_default();
+        let Some(cases) = self.block_entities.get_mut(&v) else { return Vec::new() };
+        let items: Vec<ContentId> = slots::items(cases).collect();
+        cases.fill(None);
         if !items.is_empty() {
             self.edited.insert(self.split(v).0);
         }
@@ -670,13 +677,15 @@ mod block_entity_tests {
         assert_eq!(w.stored(v), None);
         assert!(!w.store(v, stone));
 
-        // Établi posé : état vide, capacité 2.
+        // Établi posé : deux cases vides ; la pierre s'empile (#87).
         w.set_voxel(v, bench);
-        assert_eq!(w.stored(v), Some(&[][..]));
+        assert_eq!(w.stored(v), Some(&[None, None][..]));
         assert!(w.store(v, stone) && w.store(v, stone));
-        assert!(!w.store(v, stone), "plein");
-        assert_eq!(w.take_stored(v), vec![stone, stone]);
-        assert_eq!(w.stored(v), Some(&[][..]));
+        assert_eq!(w.stored(v), Some(&[Some((stone, 2)), None][..]));
+        assert!(w.store(v, bench), "une autre entrée prend la case vide");
+        assert!(!w.store(v, air), "plein");
+        assert_eq!(w.take_stored(v), vec![stone, stone, bench]);
+        assert_eq!(w.stored(v), Some(&[None, None][..]));
 
         // Le voxel change : l'état disparaît avec l'établi.
         w.store(v, stone);

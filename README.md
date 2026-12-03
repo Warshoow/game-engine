@@ -92,6 +92,8 @@ Blocks are data, not code: `assets/content/core.ron`. Add an entry at the end
 of the list, press **R** in game and it exists, no restart. An error in the
 file is shown on screen and the game keeps its current content. `drops` says
 what a block gives when broken (absent: itself; `Some([])`: nothing).
+`max_stack` caps how many of an entry fit in one slot (absent: 64).
+`storage: Some(9)` gives a block 9 slots (the workbench).
 `rules` gives a block behaviour as data: `(on: Used, when: [Holding("…")],
 then: [ReplaceSelf("…"), Drop("…")])` — see `crates/voxel_core/src/rules.rs`
 and the lamp in `core.ron`. Blocks can change on their own: `on: After(60.0)`

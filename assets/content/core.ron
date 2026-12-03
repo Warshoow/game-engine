@@ -14,6 +14,9 @@
 // origine et licence : `assets/sounds/CREDITS.md`), sinon un son calculé
 // déclaré dans `generated_sounds` d'une entrée. Une règle joue un son avec
 // l'effet `Sound(nom)`.
+//
+// `max_stack` (#87) : exemplaires au plus dans une case (inventaire,
+// conteneurs) ; absent : 64.
 [
     (identifier: "core:air",   kind: Block((solid: false, color: (0.0, 0.0, 0.0)))),
     // `drops` : ce que donne le bloc cassé. Absent = lui-même, Some([]) = rien.
@@ -54,8 +57,8 @@
         drops: Some(["core:lamp"]),
         rules: [(on: Used, then: [ReplaceSelf("core:lamp"), Sound("click")])]))),
 
-    // Établi (jalon 3) : garde jusqu'à 9 items posés dessus (block-entity,
-    // §3.3). Clic droit item en main : le pose dessus ; main vide : fabrique
+    // Établi (jalon 3) : 9 cases d'items posés dessus (block-entity, §3.3,
+    // une pile par case, #87). Clic droit item en main : le pose dessus ; main vide : fabrique
     // si le contenu est une recette faite ici, sinon rend les items. Les
     // recettes sont portées par l'entrée produite (`recipes`, ci-dessus).
     // Sa propre recette est sans `station` : elle se fait depuis

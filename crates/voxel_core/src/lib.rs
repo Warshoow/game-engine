@@ -23,6 +23,7 @@ pub mod rules;
 pub mod save;
 pub mod shape;
 pub mod sky;
+pub mod slots;
 pub mod soundgen;
 pub mod spawn;
 pub mod survival;

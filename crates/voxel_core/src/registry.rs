@@ -233,7 +233,14 @@ pub struct ContentEntry {
     /// quelle entrée, l'effet `Sound` d'une règle ou l'ambiance.
     #[serde(default)]
     pub generated_sounds: Vec<GeneratedSound>,
+    /// Exemplaires au plus dans une case (#87, §3.3) ; absent :
+    /// [`DEFAULT_MAX_STACK`].
+    #[serde(default)]
+    pub max_stack: Option<u32>,
 }
+
+/// Pile maximale d'une entrée qui ne déclare pas `max_stack`.
+pub const DEFAULT_MAX_STACK: u32 = 64;
 
 /// Un nom de son par moment (#37), tous optionnels. Un nom désigne un son
 /// calculé (`generated_sounds`) ou un OGG de `assets/sounds/`. Moments
@@ -311,6 +318,7 @@ impl ContentEntry {
             generated_textures: Vec::new(),
             sounds: Sounds::default(),
             generated_sounds: Vec::new(),
+            max_stack: None,
         }
     }
 
@@ -612,6 +620,12 @@ impl Registry {
 
     pub fn get(&self, id: ContentId) -> Option<&ContentEntry> {
         self.entries.get(id.0 as usize)
+    }
+
+    /// Exemplaires au plus dans une case (#87). Au moins 1 : un `Some(0)`
+    /// rendrait l'entrée impossible à ranger.
+    pub fn max_stack(&self, id: ContentId) -> u32 {
+        self.get(id).and_then(|e| e.max_stack).unwrap_or(DEFAULT_MAX_STACK).max(1)
     }
 
     /// Résout un identifier vers son ID (scan linéaire : le registre est

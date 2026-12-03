@@ -38,7 +38,9 @@ pub const FORMAT_VERSION: u32 = 2;
 const AMBIENCE_SOUNDS: &str = "ambience_sounds.ron";
 
 /// En-tête d'un fichier de chunk.
-const CHUNK_MAGIC: &[u8; 4] = b"VXC1";
+const CHUNK_MAGIC: &[u8; 4] = b"VXC2";
+/// Avant les cases (#87) : une liste d'items par block-entity.
+const CHUNK_MAGIC_V1: &[u8; 4] = b"VXC1";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldMeta {
@@ -318,9 +320,10 @@ fn chunk_file(pos: ChunkPos) -> String {
 /// Format binaire d'un chunk, entiers little-endian :
 ///
 /// ```text
-/// "VXC1" | taille u32 | n palette u32 | palette : n × ContentId u32
+/// "VXC2" | taille u32 | n palette u32 | palette : n × ContentId u32
 ///        | voxels : taille³ × index u16 (layout de Chunk)
-///        | n block-entities u32 | par entité : x y z u32, n items u32, items u32…
+///        | n block-entities u32 | par entité : x y z u32, n cases u32,
+///          par case : ContentId u32, nombre u32 (0 = vide)
 ///        | n minuteurs u32 | par minuteur : x y z u32, échéance u64, règle u32, retard u8
 ///        | n niveaux u32 | par niveau : x y z u32, niveau u8
 ///        | n réexamens u32 | par réexamen : x y z u32, échéance u64
@@ -348,10 +351,14 @@ pub fn encode_chunk(chunk: &Chunk, state: &ChunkState) -> Vec<u8> {
         out.extend_from_slice(&v.to_le_bytes());
     }
     u32_(&mut out, state.entities.len() as u32);
-    for (local, items) in &state.entities {
+    for (local, cases) in &state.entities {
         local.iter().for_each(|&c| u32_(&mut out, c));
-        u32_(&mut out, items.len() as u32);
-        items.iter().for_each(|id| u32_(&mut out, id.0));
+        u32_(&mut out, cases.len() as u32);
+        for case in cases {
+            let (id, n) = case.unwrap_or((ContentId(0), 0));
+            u32_(&mut out, id.0);
+            u32_(&mut out, n);
+        }
     }
     u32_(&mut out, state.timers.len() as u32);
     for (local, t) in &state.timers {
@@ -380,9 +387,11 @@ pub fn encode_chunk(chunk: &Chunk, state: &ChunkState) -> Vec<u8> {
 
 pub fn decode_chunk(bytes: &[u8]) -> Result<(Chunk, ChunkState), String> {
     let mut r = Reader(bytes);
-    if r.take(4)? != CHUNK_MAGIC {
-        return Err("pas un fichier de chunk (ou autre version)".into());
-    }
+    let v1 = match r.take(4)? {
+        m if m == CHUNK_MAGIC => false,
+        m if m == CHUNK_MAGIC_V1 => true,
+        _ => return Err("pas un fichier de chunk (ou autre version)".into()),
+    };
     let size = r.u32()?;
     if size == 0 || size > 1024 {
         return Err(format!("taille de chunk invalide : {size}"));
@@ -397,8 +406,19 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<(Chunk, ChunkState), String> {
     let mut state = ChunkState::default();
     for _ in 0..r.u32()? {
         let local = r.local()?;
-        let items = (0..r.u32()?).map(|_| r.u32().map(ContentId)).collect::<Result<Vec<_>, _>>()?;
-        state.entities.push((local, items));
+        let n = r.u32()?;
+        // VXC1 : un item par case, l'établi n'en a jamais tenu plus que de
+        // cases (§3.3).
+        let cases = (0..n)
+            .map(|_| match v1 {
+                true => r.u32().map(|id| Some((ContentId(id), 1))),
+                false => Ok(match (r.u32()?, r.u32()?) {
+                    (_, 0) => None,
+                    (id, n) => Some((ContentId(id), n)),
+                }),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        state.entities.push((local, cases));
     }
     if !r.0.is_empty() {
         for _ in 0..r.u32()? {
@@ -569,7 +589,7 @@ mod tests {
         back.insert_saved_chunk(pos, chunk, state);
         assert_eq!(back.voxel([-8, 0, 16]), Some(stone));
         assert_eq!(back.voxel(v), Some(bench));
-        assert_eq!(back.stored(v), Some(&[stone][..]));
+        assert_eq!(back.stored(v).unwrap()[0], Some((stone, 1)));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -578,7 +598,7 @@ mod tests {
         let mut reg = Registry::new();
         let air = reg.register(ContentEntry::new_block("t:air", false, [0.0; 3])).unwrap();
         let state = ChunkState {
-            entities: vec![([0, 0, 1], vec![air])],
+            entities: vec![([0, 0, 1], vec![Some((air, 3)), None])],
             timers: vec![([1, 2, 3], Timer { due: 1 << 40, rule: 2, late: 3 })],
             levels: vec![([3, 0, 0], 2)],
             updates: vec![([0, 3, 0], 1 << 33)],
@@ -600,6 +620,21 @@ mod tests {
         bad[16] = 9; // premier voxel → index hors palette
         assert!(decode_chunk(&bad).is_err());
         assert!(decode_chunk(b"PNG!").is_err());
+    }
+
+    #[test]
+    fn a_chunk_saved_before_slots_reads_one_item_per_slot() {
+        // VXC1 : chunk de 1³ en `ContentId(5)`, un établi tenant deux items 7.
+        let mut v1 = b"VXC1".to_vec();
+        for n in [1u32, 1, 5] {
+            v1.extend_from_slice(&n.to_le_bytes());
+        }
+        v1.extend_from_slice(&0u16.to_le_bytes());
+        for n in [1u32, 0, 0, 0, 2, 7, 7] {
+            v1.extend_from_slice(&n.to_le_bytes());
+        }
+        let state = decode_chunk(&v1).unwrap().1;
+        assert_eq!(state.entities, vec![([0, 0, 0], vec![Some((ContentId(7), 1)); 2])]);
     }
 
     #[test]

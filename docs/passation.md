@@ -327,7 +327,10 @@ WSL le rendu est logiciel et rame — normal.
   Vocabulaire **append-only** (§3.6) : ajouter des variantes, ne jamais en
   renommer ni supprimer. Un `ReplaceSelf` ne redéclenche aucun hook.
 - **Block-entities** (§3.3) : `VoxelWorld` garde une map position →
-  items posés, pour les blocs dont l'entrée déclare `storage`. Créée par
+  cases (`slots::Slot` : entrée et nombre, #87), pour les blocs dont
+  l'entrée déclare `storage` (un nombre de cases). Une pile ne dépasse
+  jamais `Registry::max_stack` (`max_stack` de l'entrée, 64 sinon) :
+  passer par `slots::add`, jamais remplir une case à la main. Créée par
   `set_voxel` quand le bloc posé en déclare, supprimée quand le voxel
   change ; `interact.rs` (`Edit::set`) fait d'abord tomber le contenu.
   Recettes : `ContentEntry::recipes` ; `crafting::find` (sur une
