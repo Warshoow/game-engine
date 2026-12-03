@@ -42,10 +42,10 @@ use voxel_core::shape::{Cuboid, Rotation};
 use voxel_core::world::{neighbors, VoxelWorld, MAX_UPDATES_PER_TICK, TICKS_PER_SECOND};
 
 use crate::player::{CursorCaptured, Player, PLAYER_HEIGHT_M, PLAYER_WIDTH_M, PlayerCamera};
-use crate::inventory::Inventory;
+use crate::inventory::{Inventory, OpenStorage};
 use crate::audio::{play_entry_sound, PlaySound};
 use crate::entities::{self, Mob};
-use crate::items::{DroppedItem, ItemVisual, StorageChanged};
+use crate::items::{drop_items, StorageChanged};
 use crate::survival::{PlayerVitals, SurvivalRules};
 use crate::{ChunkMesh, DirtyChunks, GameWorld};
 
@@ -187,7 +187,7 @@ pub fn interact(
         let at = Some(center(edit.game, hit.voxel));
         play_entry_sound(edit.commands, &edit.game.world.registry, broken, |s| &s.r#break, at);
         for drop in edit.game.world.registry.drops(broken) {
-            edit.drop(hit.voxel, drop);
+            edit.drop(hit.voxel, drop, 1);
         }
         let actions = rules::actions(&edit.game.world.registry, broken, Hook::Broken, ctx);
         edit.apply(hit.voxel, &actions);
@@ -344,8 +344,8 @@ impl Edit<'_, '_, '_> {
         let stored = self.game.world.take_stored(voxel);
         let Some(pos) = self.game.world.set_voxel(voxel, id) else { return false };
         self.game.world.start_timers(voxel, self.from, self.late);
-        for item in stored {
-            self.drop(voxel, item);
+        for (item, n) in stored {
+            self.drop(voxel, item, n);
         }
         self.storage.0.insert(voxel);
         // Un voxel en bordure change aussi les chunks voisins : leurs faces
@@ -356,18 +356,14 @@ impl Edit<'_, '_, '_> {
         true
     }
 
-    /// Fait tomber un item au centre du voxel — juste au-dessus s'il est
-    /// solide (produit d'un établi) : né dans un solide, l'item y resterait
-    /// coincé, son petit saut ne suffisant pas à en sortir.
-    fn drop(&mut self, voxel: [i64; 3], id: ContentId) {
+    /// Fait tomber une pile de `n` au centre du voxel — juste au-dessus
+    /// s'il est solide (produit d'un établi) : né dans un solide, l'item y
+    /// resterait coincé, son petit saut ne suffisant pas à en sortir.
+    fn drop(&mut self, voxel: [i64; 3], id: ContentId, n: u32) {
         let size_m = 1.0 / self.game.world.voxels_per_meter();
         let lift = if self.game.world.is_solid(voxel) { 1.0 } else { 0.0 };
         let center = (Vec3::from_array(voxel.map(|v| v as f32)) + 0.5 + Vec3::Y * lift) * size_m;
-        self.commands.spawn((
-            DroppedItem::new(id, center),
-            ItemVisual(id),
-            Transform::from_translation(center),
-        ));
+        drop_items(self.commands, id, n, center);
     }
 
     /// Applique les actions d'une règle au bloc `voxel`. Un `SetSelf` ne
@@ -378,7 +374,7 @@ impl Edit<'_, '_, '_> {
                 Action::SetSelf(id) => {
                     self.set(voxel, id);
                 }
-                Action::Drop(id) => self.drop(voxel, id),
+                Action::Drop(id) => self.drop(voxel, id, 1),
                 Action::StoreHeld => {
                     if let Some(inventory) = self.inventory.as_deref_mut()
                         && let Some(held) = inventory.selected()
@@ -389,17 +385,23 @@ impl Edit<'_, '_, '_> {
                     }
                 }
                 Action::Craft => {
-                    let items = self.game.world.take_stored(voxel);
+                    let stacks = self.game.world.take_stored(voxel);
+                    let items: Vec<ContentId> = stacks.iter().flat_map(|&(id, n)| std::iter::repeat_n(id, n as usize)).collect();
                     let station = self.game.world.voxel(voxel);
                     let product = station.and_then(|s| crafting::find(&self.game.world.registry, s, &items));
                     match product {
-                        Some((id, count)) => (0..count).for_each(|_| self.drop(voxel, id)),
-                        None => items.into_iter().for_each(|id| self.drop(voxel, id)),
+                        Some((id, count)) => self.drop(voxel, id, count),
+                        None => stacks.into_iter().for_each(|(id, n)| self.drop(voxel, id, n)),
                     }
                     self.storage.0.insert(voxel);
                 }
                 Action::Sound(ref name) => {
                     self.commands.write_message(PlaySound::at(name, center(self.game, voxel)));
+                }
+                Action::Open => {
+                    if self.inventory.is_some() && self.game.world.stored(voxel).is_some() {
+                        self.commands.write_message(OpenStorage(voxel));
+                    }
                 }
             }
         }

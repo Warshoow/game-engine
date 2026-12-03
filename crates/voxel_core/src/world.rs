@@ -521,16 +521,29 @@ impl VoxelWorld {
         stored
     }
 
-    /// Vide le bloc `v` et rend son contenu, un exemplaire par item (vide
-    /// s'il n'a pas d'état).
-    pub fn take_stored(&mut self, v: [i64; 3]) -> Vec<ContentId> {
+    /// Les cases du bloc `v` à modifier (fenêtre du coffre, #82) ; son
+    /// chunk est noté à sauver.
+    pub fn stored_mut(&mut self, v: [i64; 3]) -> Option<&mut [Slot]> {
+        let capacity = self.voxel(v).and_then(|id| self.capacity(id))?;
+        let pos = self.split(v).0;
+        let cases = self.block_entities.get_mut(&v)?;
+        // Le contenu a pu agrandir `storage` depuis la pose.
+        if cases.len() < capacity as usize {
+            cases.resize(capacity as usize, None);
+        }
+        self.edited.insert(pos);
+        Some(cases)
+    }
+
+    /// Vide le bloc `v` et rend son contenu, une pile par case (vide s'il
+    /// n'a pas d'état).
+    pub fn take_stored(&mut self, v: [i64; 3]) -> Vec<(ContentId, u32)> {
         let Some(cases) = self.block_entities.get_mut(&v) else { return Vec::new() };
-        let items: Vec<ContentId> = slots::items(cases).collect();
-        cases.fill(None);
-        if !items.is_empty() {
+        let stacks: Vec<_> = cases.iter_mut().filter_map(Option::take).collect();
+        if !stacks.is_empty() {
             self.edited.insert(self.split(v).0);
         }
-        items
+        stacks
     }
 
     /// Solidité d'un voxel, résolue via le registre (data-driven).
@@ -684,8 +697,13 @@ mod block_entity_tests {
         assert_eq!(w.stored(v), Some(&[Some((stone, 2)), None][..]));
         assert!(w.store(v, bench), "une autre entrée prend la case vide");
         assert!(!w.store(v, air), "plein");
-        assert_eq!(w.take_stored(v), vec![stone, stone, bench]);
+        assert_eq!(w.take_stored(v), vec![(stone, 2), (bench, 1)]);
         assert_eq!(w.stored(v), Some(&[None, None][..]));
+
+        // La fenêtre du coffre (#82) modifie les cases.
+        w.stored_mut(v).unwrap()[1] = Some((stone, 5));
+        assert_eq!(w.stored(v), Some(&[None, Some((stone, 5))][..]));
+        assert_eq!(w.stored_mut([0, 0, 0]), None, "air : pas d'état");
 
         // Le voxel change : l'état disparaît avec l'établi.
         w.store(v, stone);

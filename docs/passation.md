@@ -43,7 +43,8 @@ l'œil.
 3. Pose/casse data-driven : casser fait tomber les drops du bloc en items
    au sol, ramassés à portée ; **inventaire** en cases (36 dont une barre
    de 9, `survival.ron`, #88 ; molette sur la barre, case vide = main vide ;
-   fenêtre E), poser consomme ; **contour noir du bloc visé**.
+   fenêtre E), poser consomme ; **coffre** (27 cases, #82 : effet `Open`,
+   même fenêtre avec les cases du bloc au-dessus) ; **contour noir du bloc visé**.
 4. **Contenu en donnée** dans `assets/content/core.ron` (blocs, drops,
    règles, recettes) ; **règles** déclencheur → condition → effet (lampe) ;
    **établi** : on pose les items dessus, main vide → fabrique ; une
@@ -288,7 +289,9 @@ WSL le rendu est logiciel et rame — normal.
 - **L'inventaire tient des `ContentId`** : un bloc s'y range lui-même (pas
   d'item « double »). Des cases (`slots::Slot`, #88) : ranger passe par
   `Inventory::add`, qui rend ce qui n'a pas tenu ; ce que le joueur reçoit
-  passe par `inventory::give`, qui fait tomber le reste. Casser fait tomber `Registry::drops` en items au sol
+  passe par `inventory::give`, qui fait tomber le reste. Un item au sol est
+  une pile (`DroppedItem::count`, #82) : le ramassage prend ce qui tient,
+  le reste reste au sol. Casser fait tomber `Registry::drops` en items au sol
   (`items.rs`, tick fixe), ramassés à 1,5 m ; poser consomme. Aucune liste
   de blocs en dur ; la barre lit couleur et nom dans le registre (§3.11).
 - **Un seul chemin de meshing** : génération, streaming et pose/casse
@@ -351,7 +354,7 @@ src/player.rs         contrôleur FPS : simu en FixedUpdate, regard/curseur en U
 src/interact.rs       pose/casse/utilisation : raycast, règles, re-mesh du chunk touché (+ voisin si bordure)
 src/streaming.rs      charge/décharge les chunks (relit la save, sinon génère)
 src/items.rs          items au sol (tick fixe) et cubes posés sur les blocs
-src/inventory.rs      inventaire en cases, barre, fenêtre (E), menu de fabrication (C), G (debug)
+src/inventory.rs      inventaire en cases, barre, fenêtre (E, coffre), menu de fabrication (C), G (debug)
 src/content.rs        charge core.ron + textures (démarrage, touche R, bloc généré via Incoming)
 src/generate.rs       fenêtre de génération (I), trait Generator, ClaudeCli (thread + OnceLock)
 src/ui.rs             fenêtres de jeu : une à la fois, souris libérée, case d'item, champ texte

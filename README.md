@@ -46,7 +46,7 @@ cargo run
 | Input | Action |
 |---|---|
 | Left click | enter FPS mode / break a block |
-| Right click | use the targeted block if it has a `Used` rule, otherwise place the held block |
+| Right click | use the targeted block if it has a `Used` rule (a chest opens its window), otherwise place the held block |
 | Shift + right click | always place |
 | Mouse wheel | change the held slot of the bottom bar (an empty slot is an empty hand) |
 | E | inventory window: click a stack to take it, click a slot to put it down (Esc closes) |

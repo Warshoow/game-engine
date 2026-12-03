@@ -37,6 +37,9 @@ pub struct ItemVisual(pub ContentId);
 #[require(Transform, crate::menu::InWorld)]
 pub struct DroppedItem {
     pub content: ContentId,
+    /// Une pile (#82) : un coffre cassé fait un item par case, pas par
+    /// exemplaire.
+    pub count: u32,
     feet: Vec3,
     velocity: Vec3,
 }
@@ -45,14 +48,15 @@ impl DroppedItem {
     pub fn new(content: ContentId, center_m: Vec3) -> Self {
         Self {
             content,
+            count: 1,
             feet: center_m - Vec3::Y * ITEM_SIZE_M / 2.0,
             velocity: Vec3::Y * POP_SPEED_M_S,
         }
     }
 
     /// Item relu dans une save : posé à ses pieds, sans saut.
-    pub fn restored(content: ContentId, feet: Vec3) -> Self {
-        Self { content, feet, velocity: Vec3::ZERO }
+    pub fn restored(content: ContentId, count: u32, feet: Vec3) -> Self {
+        Self { content, count, feet, velocity: Vec3::ZERO }
     }
 
     pub fn feet(&self) -> Vec3 {
@@ -63,8 +67,8 @@ impl DroppedItem {
 /// Fait tomber `n` exemplaires de `id` depuis `center_m` (inventaire plein,
 /// mort).
 pub fn drop_items(commands: &mut Commands, id: ContentId, n: u32, center_m: Vec3) {
-    for _ in 0..n {
-        commands.spawn((DroppedItem::new(id, center_m), ItemVisual(id)));
+    if n > 0 {
+        commands.spawn((DroppedItem { count: n, ..DroppedItem::new(id, center_m) }, ItemVisual(id)));
     }
 }
 
@@ -85,11 +89,14 @@ pub fn simulate_items(
         .map(|p| p.feet() + Vec3::Y * crate::player::PLAYER_HEIGHT_M / 2.0);
 
     for (entity, mut item) in &mut items {
-        if player_center.is_some_and(|c| c.distance(item.feet) <= PICKUP_RANGE_M)
-            && inventory.add(&game.world.registry, item.content, 1) == 0
-        {
-            commands.entity(entity).despawn();
-            continue;
+        // Ce qui ne tient pas dans l'inventaire reste au sol.
+        if player_center.is_some_and(|c| c.distance(item.feet) <= PICKUP_RANGE_M) {
+            let left = inventory.add(&game.world.registry, item.content, item.count);
+            if left == 0 {
+                commands.entity(entity).despawn();
+                continue;
+            }
+            item.count = left;
         }
         // Comme le joueur : on ne simule pas dans un chunk non chargé.
         let (chunk, _) = game.world.split(game.world.voxel_at_m(item.feet.to_array()));
@@ -172,6 +179,10 @@ pub fn show_stored(
     }
     let size_m = 1.0 / game.world.voxels_per_meter();
     for v in changed.0.drain() {
+        let registry = &game.world.registry;
+        if !game.world.voxel(v).and_then(|id| registry.get(id)?.block()).is_some_and(|b| b.show_storage) {
+            continue;
+        }
         let top = (Vec3::new(v[0] as f32 + 0.5, v[1] as f32 + 1.0, v[2] as f32 + 0.5)) * size_m;
         for (i, &(id, _)) in game.world.stored(v).unwrap_or_default().iter().flatten().enumerate() {
             let (layer, cell) = (i / 9, i % 9);
@@ -267,5 +278,16 @@ mod tests {
         run(&mut world, 1);
         assert_eq!(world.resource::<Inventory>().selected(), Some(stone));
         assert_eq!(world.query::<&DroppedItem>().iter(&world).count(), 0);
+    }
+
+    #[test]
+    fn a_dropped_stack_leaves_on_the_ground_what_does_not_fit() {
+        let (mut world, stone) = world_with_player(Vec3::new(4.5, 4.0, 8.0));
+        world.insert_resource(Inventory::new(voxel_core::survival::InventorySize { slots: 1, hotbar: 1 }));
+        world.spawn(DroppedItem { count: 100, ..DroppedItem::new(stone, Vec3::new(4.0, 4.5, 8.0)) });
+        run(&mut world, 1);
+        let mut q = world.query::<&DroppedItem>();
+        assert_eq!(q.single(&world).unwrap().count, 36, "64 ramassés, pile maximale");
+        assert_eq!(world.resource::<Inventory>().to_save().0, vec![Some((stone, 64))]);
     }
 }

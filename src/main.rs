@@ -211,6 +211,7 @@ fn main() {
         .init_resource::<streaming::Generating>()
         .init_resource::<inventory::Inventory>()
         .init_resource::<items::StorageChanged>()
+        .add_message::<inventory::OpenStorage>()
         .init_resource::<content::ReloadStatus>()
         .init_resource::<content::Incoming>()
         .init_resource::<generate::Generation>()
@@ -259,6 +260,7 @@ fn main() {
                 inventory::fill_craft_menu.after(inventory::toggle_craft_menu),
                 inventory::click_recipe,
                 (
+                    inventory::open_storage_window.after(interact::interact).before(inventory::fill_inventory_window),
                     inventory::fill_inventory_window.after(inventory::toggle_inventory_window),
                     inventory::click_slot,
                     inventory::follow_or_put_back_held.after(inventory::fill_inventory_window),

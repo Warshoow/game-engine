@@ -81,9 +81,10 @@ struct PlayerSaveV1 {
     gauges: Vec<(String, f32)>,
 }
 
-/// Items au sol : entrée et position des pieds en mètres. La vitesse n'est
-/// pas gardée : un item sauvé en pleine chute repart à l'arrêt.
-pub type DroppedItems = Vec<(ContentId, [f32; 3])>;
+/// Items au sol : entrée, position des pieds en mètres et nombre (une pile,
+/// #82). La vitesse n'est pas gardée : un item sauvé en pleine chute repart
+/// à l'arrêt.
+pub type DroppedItems = Vec<(ContentId, [f32; 3], u32)>;
 
 /// Entités posées (#15) : id, entrée `EntityType`, pieds en mètres, cap en
 /// radians (autour de +Y, 0 : regarde vers +Z), apparu seul (#60), jauges
@@ -245,9 +246,15 @@ impl Save {
         self.write_ron("player.ron", player)
     }
 
-    /// Absent (monde neuf ou sans items) : aucun item.
+    /// Absent (monde neuf ou sans items) : aucun item. Un fichier d'avant
+    /// #82 (sans nombre) se relit, un exemplaire par item.
     pub fn read_items(&self) -> Result<DroppedItems, String> {
-        Ok(self.read_ron("items.ron")?.unwrap_or_default())
+        let e = match self.read_ron::<DroppedItems>("items.ron") {
+            Ok(items) => return Ok(items.unwrap_or_default()),
+            Err(e) => e,
+        };
+        let Ok(Some(old)) = self.read_ron::<Vec<(ContentId, [f32; 3])>>("items.ron") else { return Err(e) };
+        Ok(old.into_iter().map(|(id, feet)| (id, feet, 1)).collect())
     }
 
     pub fn write_items(&self, items: &DroppedItems) -> Result<(), String> {
@@ -681,9 +688,12 @@ mod tests {
         assert_eq!((read.inventory, read.selected), (vec![Some((ContentId(1), 300))], 1));
 
         assert_eq!(save.read_items().unwrap(), vec![], "pas encore de fichier");
-        let items = vec![(bench, [0.5, 4.0, -2.5])];
+        let items = vec![(bench, [0.5, 4.0, -2.5], 12)];
         save.write_items(&items).unwrap();
         assert_eq!(save.read_items().unwrap(), items);
+        // Avant #82 : sans nombre.
+        save.write("items.ron", b"[((1), (0.5, 4.0, -2.5))]").unwrap();
+        assert_eq!(save.read_items().unwrap(), vec![(ContentId(1), [0.5, 4.0, -2.5], 1)]);
         assert_eq!(save.read_mobs().unwrap(), vec![]);
         let mobs = vec![(3, bench, [1.5, 4.0, 2.5], 1.25, true, vec![("health".to_string(), 4.5)])];
         save.write_mobs(&mobs).unwrap();

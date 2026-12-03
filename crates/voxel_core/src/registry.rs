@@ -76,6 +76,10 @@ pub struct BlockData {
     /// (un établi). Absent : pas d'état, jamais de ligne dans le canal creux.
     #[serde(default)]
     pub storage: Option<u32>,
+    /// Le contenu de `storage` est dessiné sur le dessus (l'établi). Faux :
+    /// caché (un coffre, #82).
+    #[serde(default = "yes")]
+    pub show_storage: bool,
     /// Ce que font les pixels transparents de ses textures (#22).
     #[serde(default)]
     pub alpha: Alpha,
@@ -199,6 +203,10 @@ pub struct Recipe {
     pub station: Option<String>,
 }
 
+fn yes() -> bool {
+    true
+}
+
 fn one() -> u32 {
     1
 }
@@ -300,6 +308,7 @@ impl ContentEntry {
                 drops: None,
                 rules: Vec::new(),
                 storage: None,
+                show_storage: true,
                 texture: None,
                 generated_textures: Vec::new(),
                 alpha: Alpha::Opaque,

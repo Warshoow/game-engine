@@ -1672,3 +1672,31 @@ grosse est recoupée et rangée ailleurs, et ce qui ne tient pas tombe aux
 pieds du joueur. Essayé sous WSL sur une copie de `saves/world` : 150
 terres relues en 64 + 64 + 22, fenêtre, pile qui suit la souris, save
 réécrite au nouveau format.
+
+## 2026-12-03 — Coffre (#82)
+
+Troisième et dernier ticket du coffre. Le coffre n'est que de la donnée :
+`storage: Some(27)`, la règle `(on: Used, then: [Open])` et
+`show_storage: false`. Le moteur gagne un effet, `Open`, qui ouvre la
+fenêtre E avec les cases du bloc au-dessus de l'inventaire ; le clic y est
+le même `slots::click` que dans l'inventaire. La fenêtre garde la position
+du bloc et compare ses cases à chaque frame (27 cases, rien à payer) : un
+coffre cassé ou vidé par une règle se voit tout de suite, et la fenêtre se
+ferme si le bloc n'a plus d'état. Sans fenêtre ouverte le joueur ne bouge
+pas (souris libérée), donc pas besoin de la fermer à distance.
+
+Décision prise sans Warshow, signalée par un agent annexe, puis validée
+par Warshow (« on garde les piles ») : **un item au sol porte une pile**. Le ticket demandait seulement que le contenu
+tombe ; un item par exemplaire aurait fait 1 728 entités, chacune son
+mesh, pour un coffre plein. Le ramassage prend ce qui tient et laisse le
+reste. `items.ron` gagne le nombre ; un fichier d'avant se relit avec 1.
+Une save réécrite ne se relit plus avec un ancien exe, mais c'était déjà
+le cas : le registre sauvé cite `show_storage` et `Open`, qu'un ancien
+moteur refuse (vocabulaire append-only, §3.6). Le regroupement d'items
+proches au sol reste à faire (#70).
+
+Essayé sous WSL sur une copie de la save : coffre posé, ouvert, trois
+piles déposées, contenu gardé après relance, coffre cassé puis piles
+ramassées entières. Le clavier simulé n'arrivait pas à la fenêtre ce
+jour-là (F1 sans effet non plus) : Échap et E sur la fenêtre du coffre
+restent à essayer sous Windows.

@@ -151,13 +151,23 @@ pub fn scroll_selection(
 }
 
 /// Fenêtre d'inventaire (#88), touche E : toutes les cases, la barre en
-/// bas. Le coffre (#82) la reprendra.
-#[derive(Component)]
-pub struct InventoryWindow;
+/// bas. Ouverte sur un bloc (effet `Open`, coffre, #82), les cases du bloc
+/// au-dessus.
+#[derive(Component, Default)]
+pub struct InventoryWindow {
+    block: Option<[i64; 3]>,
+}
 
-/// La case `n` de l'inventaire, dans la fenêtre.
-#[derive(Component)]
-pub struct SlotButton(usize);
+/// Une case de la fenêtre : de l'inventaire, ou du bloc ouvert.
+#[derive(Component, Clone, Copy)]
+pub enum SlotButton {
+    Player(usize),
+    Block(usize),
+}
+
+/// Ouvre la fenêtre du bloc (effet `Open`, #82).
+#[derive(Message)]
+pub struct OpenStorage(pub [i64; 3]);
 
 /// La pile tenue par la souris, qui suit le curseur.
 #[derive(Component)]
@@ -178,13 +188,31 @@ pub fn toggle_inventory_window(
         Ok(window) => commands.entity(window).despawn(),
         Err(_) => {
             let window = ui::open(&mut commands, &opened, "Inventaire");
-            commands.entity(window).insert(InventoryWindow);
+            commands.entity(window).insert(InventoryWindow::default());
         }
     }
 }
 
-/// Remplit la fenêtre à son ouverture et quand l'inventaire change : les
-/// cases hors barre par rangées de la largeur de la barre, puis la barre.
+/// Ouvre la fenêtre du bloc demandé par l'effet `Open`, titrée de son
+/// entrée.
+pub fn open_storage_window(
+    mut commands: Commands,
+    mut open: MessageReader<OpenStorage>,
+    game: Res<GameWorld>,
+    opened: Query<Entity, With<ui::GameWindow>>,
+) {
+    let Some(&OpenStorage(v)) = open.read().last() else { return };
+    let registry = &game.world.registry;
+    let title = game.world.voxel(v).map_or("???", |id| identifier(registry, id));
+    let window = ui::open(&mut commands, &opened, title);
+    commands.entity(window).insert(InventoryWindow { block: Some(v) });
+}
+
+/// Remplit la fenêtre à son ouverture et quand l'inventaire ou le bloc
+/// ouvert change : les cases du bloc, les cases hors barre, puis la barre,
+/// par rangées de la largeur de la barre. Le bloc ouvert a disparu ou
+/// changé : la fenêtre se ferme.
+#[allow(clippy::too_many_arguments)]
 pub fn fill_inventory_window(
     mut commands: Commands,
     game: Res<GameWorld>,
@@ -193,25 +221,40 @@ pub fn fill_inventory_window(
     window: Query<(Entity, Ref<InventoryWindow>)>,
     grids: Query<Entity, With<SlotGrid>>,
     held: Query<Entity, With<HeldStack>>,
+    // Les cases du bloc affichées : son contenu peut changer sans clic
+    // (cassé, une règle), et `GameWorld` change à chaque tick.
+    mut shown: Local<Vec<Slot>>,
 ) {
-    let Ok((window, added)) = window.single() else { return };
-    if !added.is_added() && !inventory.is_changed() && !icons.is_changed() {
+    let Ok((window, opened)) = window.single() else { return };
+    let block = match opened.block {
+        Some(v) => match game.world.stored(v) {
+            Some(cases) => cases,
+            None => return commands.entity(window).despawn(),
+        },
+        None => &[],
+    };
+    if !opened.is_added() && !inventory.is_changed() && !icons.is_changed() && *shown == block {
         return;
     }
+    *shown = block.to_vec();
     grids.iter().chain(&held).for_each(|e| commands.entity(e).despawn());
     let registry = &game.world.registry;
     let row = |n| Node { display: Display::Grid, grid_template_columns: RepeatedGridTrack::px(n, 44.0), column_gap: Val::Px(4.0), row_gap: Val::Px(4.0), ..default() };
     let width = inventory.hotbar as u16;
     commands.entity(window).with_children(|w| {
         let (bar, rest) = inventory.slots.split_at(inventory.hotbar);
-        for (cases, first) in [(rest, inventory.hotbar), (bar, 0)] {
+        // Première case de l'inventaire de chaque grille ; `None` : le bloc.
+        for (cases, first) in [(block, None), (rest, Some(inventory.hotbar)), (bar, Some(0))] {
+            if cases.is_empty() {
+                continue;
+            }
             w.spawn((SlotGrid, row(width))).with_children(|grid| {
                 for (k, slot) in cases.iter().enumerate() {
                     let mut case = match *slot {
                         Some((id, n)) => grid.spawn(ui::slot(registry, &icons, id, n, Color::BLACK)),
                         None => grid.spawn(ui::empty_slot(Color::BLACK)),
                     };
-                    case.insert((SlotButton(first + k), Button));
+                    case.insert((first.map_or(SlotButton::Block(k), |f| SlotButton::Player(f + k)), Button));
                 }
             });
         }
@@ -225,11 +268,31 @@ pub fn fill_inventory_window(
 #[derive(Component)]
 pub struct SlotGrid;
 
-/// Clic sur une case : prend, pose, complète ou échange (`slots::click`).
-pub fn click_slot(game: Res<GameWorld>, mut inventory: ResMut<Inventory>, clicked: Query<(&Interaction, &SlotButton), Changed<Interaction>>) {
-    for (interaction, &SlotButton(i)) in &clicked {
-        if *interaction == Interaction::Pressed {
-            inventory.click(i, &game.world.registry);
+/// Clic sur une case : prend, pose, complète ou échange (`slots::click`),
+/// dans l'inventaire comme dans le bloc ouvert.
+pub fn click_slot(
+    mut game: ResMut<GameWorld>,
+    mut inventory: ResMut<Inventory>,
+    mut storage: ResMut<items::StorageChanged>,
+    window: Query<&InventoryWindow>,
+    clicked: Query<(&Interaction, &SlotButton), Changed<Interaction>>,
+) {
+    for (interaction, &button) in &clicked {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        match button {
+            SlotButton::Player(i) => inventory.click(i, &game.world.registry),
+            SlotButton::Block(i) => {
+                let Some(v) = window.single().ok().and_then(|w| w.block) else { continue };
+                let world = &mut game.world;
+                let Some(mut slot) = world.stored(v).and_then(|cases| cases.get(i).copied()) else { continue };
+                slots::click(&mut slot, &mut inventory.held, &world.registry);
+                if let Some(cases) = world.stored_mut(v) {
+                    cases[i] = slot;
+                }
+                storage.0.insert(v);
+            }
         }
     }
 }

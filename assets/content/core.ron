@@ -74,6 +74,24 @@
         ])),
         recipes: [(inputs: ["core:dirt", "core:dirt", "core:stone", "core:stone"])]),
 
+    // Coffre (#82) : 27 cases (block-entity, §3.3). Clic droit, quoi qu'on
+    // tienne : ouvre sa fenêtre (effet `Open`), ses cases au-dessus de
+    // l'inventaire ; Maj + clic droit pose contre lui. Son contenu n'est pas
+    // dessiné dessus (`show_storage: false`). Cassé, il tombe au sol, une
+    // pile par case. Fait sur l'établi.
+    (identifier: "core:chest",
+        sounds: (break: "wood_break", place: "wood_place", step: "wood_step"),
+        kind: Block((solid: true, color: (0.50, 0.33, 0.16),
+        texture: Some((side: "chest_side", top: Some("chest_top"))),
+        generated_textures: [
+            (name: "chest_side", pattern: Frame, color: (0.50, 0.33, 0.16), noise: 0.2, seed: 40),
+            (name: "chest_top", pattern: Planks, color: (0.58, 0.40, 0.21), noise: 0.2, seed: 41),
+        ],
+        storage: Some(27),
+        show_storage: false,
+        rules: [(on: Used, then: [Open])])),
+        recipes: [(inputs: ["core:planks", "core:planks", "core:planks", "core:planks", "core:planks", "core:planks", "core:planks", "core:planks"], station: "core:workbench")]),
+
     // Worldgen (#27) : posés par `worldgen.ron`. Textures calculées par le
     // moteur (`generated_textures`, #44) : motif, couleur, bruit, graine.
     // Une bûche posée se couche contre la face visée (#14) ; le worldgen

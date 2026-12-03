@@ -112,7 +112,7 @@ impl WorldState<'_, '_> {
         if let Err(err) = save.0.write_clock(game.world.tick()) {
             error!("sauvegarde de l'horloge impossible : {err}");
         }
-        let dropped = self.items.iter().map(|i| (i.content, i.feet().to_array())).collect();
+        let dropped = self.items.iter().map(|i| (i.content, i.feet().to_array(), i.count)).collect();
         let placed = self
             .mobs
             .iter()
@@ -199,8 +199,8 @@ pub fn restore_items(mut commands: Commands, save: Option<Res<WorldSave>>) {
         // Comme le joueur : illisible, on perd les items plutôt que le monde.
         Err(err) => return error!("items au sol non restaurés : {err}"),
     };
-    for (id, feet) in items {
-        let item = DroppedItem::restored(id, Vec3::from_array(feet));
+    for (id, feet, count) in items {
+        let item = DroppedItem::restored(id, count, Vec3::from_array(feet));
         commands.spawn((item, ItemVisual(id), Transform::default()));
     }
 }

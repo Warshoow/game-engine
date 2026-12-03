@@ -73,6 +73,9 @@ pub enum Effect {
     /// Joue ce son à la position du bloc (#37) : un nom de son, pas un
     /// identifier.
     Sound(String),
+    /// Ouvre la fenêtre du bloc (#82) : ses cases (block-entity, §3.3)
+    /// au-dessus de l'inventaire du joueur. Sans `storage`, rien.
+    Open,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -93,7 +96,7 @@ impl Rule {
         });
         let effects = self.then.iter().filter_map(|e| match e {
             Effect::ReplaceSelf(id) | Effect::Drop(id) => Some(id),
-            Effect::StoreHeld | Effect::Craft | Effect::Sound(_) => None,
+            Effect::StoreHeld | Effect::Craft | Effect::Sound(_) | Effect::Open => None,
         });
         conditions.chain(effects)
     }
@@ -115,6 +118,7 @@ pub enum Action {
     StoreHeld,
     Craft,
     Sound(String),
+    Open,
 }
 
 /// Contexte d'évaluation : ce que les conditions peuvent interroger.
@@ -195,6 +199,7 @@ fn fire(registry: &Registry, i: usize, r: &Rule, ctx: Context) -> Vec<Action> {
             Effect::StoreHeld => Some(Action::StoreHeld),
             Effect::Craft => Some(Action::Craft),
             Effect::Sound(name) => Some(Action::Sound(name.clone())),
+            Effect::Open => Some(Action::Open),
         })
         .collect()
 }
