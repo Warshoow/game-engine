@@ -150,7 +150,9 @@ pub fn interact(
         if let (Some(hit), Ok((_, mut mob))) = (hit, mobs.get_mut(target))
             && let Some(data) = registry.get(mob.content).and_then(|e| e.entity())
         {
-            mob.hit(data, hit, from);
+            if !mob.hit(data, hit, from, game.world.tick()) {
+                return;
+            }
             let at = Some(Vec3::from_array(mob.body.feet) + Vec3::Y * data.size[1] / 2.0);
             play_entry_sound(&mut commands, registry, mob.content, |s| &s.hurt, at);
             if let Some(held) = holding {

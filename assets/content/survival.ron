@@ -6,7 +6,7 @@
 // `show: Always` ou `NotFull`). Une règle : tant que toutes les conditions
 // de `when` sont vraies, chaque jauge de `change` varie de tant par
 // seconde. Conditions : HeadInLiquid, Below(m), Gauge(nom, (min, max)),
-// Daylight((min, max)), Not(condition). Les blocs déclarent `touching`,
+// Daylight((min, max)), SkyLight((min, max)), Not(condition). Les blocs déclarent `touching`,
 // la nourriture `eaten` (dans core.ron). Les mobs ont leurs jauges dans
 // `vitals` de leur entrée, de même forme que ce fichier.
 //
@@ -35,4 +35,8 @@
     // recul en m/s. Un item tenu qui déclare `hit` le remplace.
     hand: Some((change: [("health", -1.0)], push: 3.0)),
     inventory: (slots: 36, hotbar: 9),
+    // Après un coup reçu, les coups suivants sont ignorés pendant 0,5 s
+    // (#83) : au plus deux coups portent par seconde, quel que soit le
+    // nombre de zombies (trois : 6 de vie par seconde au plus, au lieu de 9). Vaut aussi dans les `vitals` d'un mob.
+    immune: 0.5,
 )

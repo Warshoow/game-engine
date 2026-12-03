@@ -89,6 +89,10 @@ pub enum Behavior {
         #[serde(default)]
         when: Vec<Condition>,
     },
+    /// Fuir (#83) : pendant `time` secondes après un coup qui a porté,
+    /// marcher à `speed` vers une case à `range` mètres à l'opposé de
+    /// celui qui a frappé, et recommencer une fois arrivé.
+    Flee { speed: f32, time: f32, range: f32 },
 }
 
 impl Behavior {
@@ -109,6 +113,7 @@ impl Behavior {
                     && hit.invalid().is_none()
                     && when.len() <= MAX_PER_RULE
             }
+            Behavior::Flee { speed, time, range } => ok(*speed, 20.0) && ok(*time, 600.0) && ok(*range, 64.0),
         };
         (!fine).then(|| format!("comportement {self:?} : réglage nul, négatif ou trop grand"))
     }
@@ -180,6 +185,9 @@ pub struct Mob {
     pub vitals: Vitals,
     /// Pas de coup (`Attack`) avant ce tick ; pas sauvé.
     strike_at: u64,
+    /// Le tick du dernier coup reçu qui a porté, et d'où il venait
+    /// (`Flee`) ; pas sauvé.
+    hurt: Option<(u64, [f32; 3])>,
     /// Sa jauge de mort est à 0 : à retirer, avec ses `drops`.
     pub dead: bool,
 }
@@ -204,16 +212,22 @@ impl Mob {
             followed: 0,
             vitals: Vitals::default(),
             strike_at: 0,
+            hurt: None,
             dead: false,
         }
     }
 
-    /// Reçoit un coup venu de `from` (les pieds du joueur) : les variations
-    /// de `hit` sur ses jauges, et un recul à l'opposé.
-    pub fn hit(&mut self, data: &EntityData, hit: &Hit, from: [f32; 3]) {
+    /// Reçoit au tick `tick` un coup venu de `from` (les pieds du joueur) :
+    /// les variations de `hit` sur ses jauges, et un recul à l'opposé. Rend
+    /// faux si le coup est ignoré (`immune` de ses jauges, #83).
+    pub fn hit(&mut self, data: &EntityData, hit: &Hit, from: [f32; 3], tick: u64) -> bool {
         self.vitals.fit(&data.vitals);
-        self.vitals.apply(&data.vitals, &hit.change);
+        if !self.vitals.struck(&data.vitals, &hit.change, tick) {
+            return false;
+        }
         self.body.knock(from, hit.push);
+        self.hurt = Some((tick, from));
+        true
     }
 
     /// Ses yeux voient ceux du joueur : aucun bloc solide entre eux.
@@ -275,6 +289,7 @@ impl Mob {
                     && self.vitals.hold(when, &data.vitals, world, &self.body, data.size[1] * EYES, daylight)
                     && (keep || player.is_some_and(|p| self.sees(world, data, p)))
             }
+            Behavior::Flee { time, .. } => self.hurt.is_some_and(|(at, _)| tick < at + ticks(*time)),
         }
     }
 
@@ -351,6 +366,16 @@ impl Mob {
                 self.strike_at = tick + ticks(*every);
                 (0.0, Some(hit))
             }
+            Behavior::Flee { speed, range, .. } => {
+                if self.path.is_empty() && self.search.is_none()
+                    && let Some((_, from)) = self.hurt
+                {
+                    let f = self.body.feet;
+                    let away = (f[0] - from[0]).atan2(f[2] - from[2]);
+                    self.search = self.spot(world, data, away, *range).map(|to| self.search_to(world, data, to));
+                }
+                (*speed, None)
+            }
         }
     }
 
@@ -363,6 +388,12 @@ impl Mob {
     fn wander_target(&self, world: &VoxelWorld, data: &EntityData, range: f32, seed: u64, tick: u64) -> Option<[i64; 3]> {
         let angle = self.roll(seed, tick, 2) * std::f32::consts::TAU;
         let far = range * (0.5 + 0.5 * self.roll(seed, tick, 3));
+        self.spot(world, data, angle, far)
+    }
+
+    /// Une case où le corps tient, à `far` mètres dans la direction `angle`
+    /// (radians autour de +Y, 0 : vers +Z).
+    fn spot(&self, world: &VoxelWorld, data: &EntityData, angle: f32, far: f32) -> Option<[i64; 3]> {
         let f = self.body.feet;
         let spot = world.voxel_at_m([f[0] + angle.sin() * far, f[1], f[2] + angle.cos() * far]);
         // La case la plus proche en hauteur, à quelques mètres près.
@@ -709,16 +740,66 @@ mod tests {
         let mut mob = resume(&mut w, vec![Mob::new(1, pig, [10.5, 4.0, 10.5], 0.0)], None, 1, 0.1).remove(0);
         let hit = Hit { change: vec![("health".into(), -4.0)], push: 6.0 };
         let player = [8.5, 4.0, 10.5];
-        mob.hit(&data, &hit, player);
-        mob.hit(&data, &hit, player);
+        mob.hit(&data, &hit, player, w.tick());
+        mob.hit(&data, &hit, player, w.tick());
         assert_eq!(mob.vitals.values, vec![2.0]);
         let mob = resume(&mut w, vec![mob], None, 1, 1.0).remove(0);
         assert!(mob.body.feet[0] > 11.0, "repoussé à l'opposé du joueur : {:?}", mob.body.feet);
         assert!((mob.body.feet[2] - 10.5).abs() < 0.01);
         assert!(!mob.dead);
         let mut mob = mob;
-        mob.hit(&data, &hit, player);
+        mob.hit(&data, &hit, player, w.tick());
         assert!(resume(&mut w, vec![mob], None, 1, DT)[0].dead, "à 0 : mort au tick suivant");
+    }
+
+    #[test]
+    fn hits_within_immune_seconds_of_the_last_one_are_ignored() {
+        let mut w = world_with("", &VITALS.replace("death:", "immune: 0.5, death:"));
+        let pig = w.registry.lookup("t:pig").unwrap();
+        let data = w.registry.get(pig).and_then(|e| e.entity()).unwrap().clone();
+        let mut mob = resume(&mut w, vec![Mob::new(1, pig, [10.5, 4.0, 10.5], 0.0)], None, 1, 0.1).remove(0);
+        let hit = Hit { change: vec![("health".into(), -1.0)], push: 0.0 };
+        let player = [8.5, 4.0, 10.5];
+        assert!(mob.hit(&data, &hit, player, w.tick()));
+        assert!(!mob.hit(&data, &hit, player, w.tick()), "même tick : ignoré");
+        let mut mob = resume(&mut w, vec![mob], None, 1, 0.4).remove(0);
+        assert!(!mob.hit(&data, &hit, player, w.tick()), "0,4 s après : ignoré");
+        let mut mob = resume(&mut w, vec![mob], None, 1, 0.1).remove(0);
+        assert!(mob.hit(&data, &hit, player, w.tick()), "0,5 s après : porte");
+        assert_eq!(mob.vitals.values, vec![8.0]);
+    }
+
+    #[test]
+    fn a_pig_burns_under_the_open_sky_by_day_but_not_under_a_roof() {
+        let sun = VITALS.replace(
+            "death:",
+            "rules: [(when: [Daylight((0.5, 1.0)), SkyLight((0.9, 1.0))], change: [(\"health\", -5.0)])], death:",
+        );
+        let mut w = world_with("", &sun);
+        assert!(run(&mut w, 1, None, 1, 3.0)[0].dead, "sous le ciel, de jour : mort en 2 s");
+        let mut w = world_with("", &sun);
+        let stone = w.registry.lookup("t:stone").unwrap();
+        for (x, z) in (5..16).flat_map(|x| (5..16).map(move |z| (x, z))) {
+            w.set_voxel([x, 8, z], stone);
+        }
+        assert!(!run(&mut w, 1, None, 1, 3.0)[0].dead, "sous un toit : rien");
+    }
+
+    #[test]
+    fn a_hit_pig_flees_away_from_the_player_for_time_seconds() {
+        let mut w = world_with("Flee(speed: 2.0, time: 3.0, range: 6.0)", VITALS);
+        let pig = w.registry.lookup("t:pig").unwrap();
+        let data = w.registry.get(pig).and_then(|e| e.entity()).unwrap().clone();
+        let mut mob = resume(&mut w, vec![Mob::new(1, pig, [10.5, 4.0, 10.5], 0.0)], None, 1, 0.5).remove(0);
+        let calm = resume(&mut w, vec![mob.clone()], None, 1, 2.0).remove(0);
+        assert!(dist(calm.body.feet, mob.body.feet) < 0.01, "pas touché : il ne fuit pas");
+        let hit = Hit { change: vec![("health".into(), -1.0)], push: 0.0 };
+        mob.hit(&data, &hit, [8.5, 4.0, 10.5], w.tick());
+        let mob = resume(&mut w, vec![mob], None, 1, 3.0).remove(0);
+        assert!(mob.body.feet[0] > 14.0 && (mob.body.feet[2] - 10.5).abs() < 1.5, "parti à l'opposé : {:?}", mob.body.feet);
+        let fled = mob.body.feet;
+        let mob = resume(&mut w, vec![mob], None, 1, 2.0).remove(0);
+        assert!(dist(mob.body.feet, fled) < 0.6, "arrêté après `time` : {:?}", mob.body.feet);
     }
 
     #[test]

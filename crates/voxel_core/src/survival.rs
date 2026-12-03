@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::physics::{Aabb, Body};
 use crate::registry::{parse, ContentId, Registry};
-use crate::world::VoxelWorld;
+use crate::world::{VoxelWorld, TICKS_PER_SECOND};
 
 /// Bornes de la donnée : elle vient d'un fichier, pas du code.
 const MAX_GAUGES: usize = 32;
@@ -21,6 +21,8 @@ const MAX_RULES: usize = 128;
 pub(crate) const MAX_PER_RULE: usize = 16;
 const MAX_PUSH_M_S: f32 = 30.0;
 const MAX_SLOTS: u32 = 256;
+/// Plus long délai `immune` accepté, en secondes.
+const MAX_IMMUNE_S: f32 = 60.0;
 
 /// Distance à laquelle un bloc solide compte comme touché (un cactus contre
 /// lequel on marche : la collision arrête le corps juste avant lui).
@@ -139,6 +141,10 @@ pub struct Survival {
     /// Les cases de l'inventaire du joueur (#88).
     #[serde(default)]
     pub inventory: InventorySize,
+    /// Après un coup reçu, le corps ignore les coups suivants pendant tant
+    /// de secondes (#83) ; absent : 0, chaque coup porte.
+    #[serde(default)]
+    pub immune: f32,
 }
 
 /// Cases de l'inventaire du joueur (#88) : `slots` en tout, dont les
@@ -234,6 +240,9 @@ impl Survival {
                 return Some("fall : safe et per_m positifs".into());
             }
         }
+        if !(0.0..=MAX_IMMUNE_S).contains(&self.immune) {
+            return Some(format!("immune dans [0, {MAX_IMMUNE_S}]"));
+        }
         if let Some(reason) = self.hand.as_ref().and_then(Hit::invalid) {
             return Some(reason);
         }
@@ -267,6 +276,8 @@ pub struct Vitals {
     /// jusqu'au premier contact : le départ du monde est 8 m au-dessus du
     /// sol, y tomber ne blesse pas.
     fall_top: Option<f32>,
+    /// Pas de coup reçu avant ce tick (`Survival::immune`) ; pas sauvé.
+    immune_until: u64,
 }
 
 impl Vitals {
@@ -286,7 +297,7 @@ impl Vitals {
 
     /// Toutes les jauges à leur départ (monde neuf, après la mort).
     pub fn new(survival: &Survival) -> Self {
-        Self { values: survival.gauges.iter().map(Gauge::start).collect(), fall_top: None }
+        Self { values: survival.gauges.iter().map(Gauge::start).collect(), fall_top: None, immune_until: 0 }
     }
 
     /// Relues d'une save, par nom : une jauge absente repart à son départ.
@@ -371,6 +382,18 @@ impl Vitals {
     /// La jauge de `death` est à 0.
     pub fn dead(&self, survival: &Survival) -> bool {
         survival.death.as_ref().and_then(|d| self.get(survival, &d.gauge)).is_some_and(|v| v <= 0.0)
+    }
+
+    /// Un coup reçu au tick `tick` (#83) : ses variations, sauf dans les
+    /// `immune` secondes après le dernier coup qui a porté. Rend faux si le
+    /// coup est ignoré (pas de recul ni de son non plus).
+    pub fn struck(&mut self, survival: &Survival, change: &[(String, f32)], tick: u64) -> bool {
+        if tick < self.immune_until {
+            return false;
+        }
+        self.immune_until = tick + (survival.immune * TICKS_PER_SECOND as f32).round() as u64;
+        self.apply(survival, change);
+        true
     }
 
     /// Des variations d'un coup (`eaten`, un coup reçu). Rend faux si

@@ -128,7 +128,9 @@ pub fn simulate_mobs(
     let strikes = mob::step_all(world, &mut list, player.as_ref(), seed, daylight, time.delta_secs(), &mut ids.turn);
     if let Some((p, vitals)) = &mut target {
         for strike in strikes {
-            vitals.0.apply(&rules.0, &strike.hit.change);
+            if !vitals.0.struck(&rules.0, &strike.hit.change, world.tick()) {
+                continue;
+            }
             p.knock(strike.from, strike.hit.push);
             let at = Some(Vec3::from_array(strike.from) + Vec3::Y);
             play_entry_sound(&mut commands, &world.registry, strike.by, |s| &s.hit, at);

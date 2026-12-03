@@ -856,9 +856,18 @@ Détail dans `docs/journal.md`. Tickets GitHub fermés ou à fermer au push.
   (`Vitals::step` regarde la mort d'abord). Contenu : `core:zombie`,
   dans le noir (nuit ou grotte), 2,4 m/s (joueur : 5), 3 de vie par
   coup. Vu sous WSL : poursuite, coups, recul, mort et réapparition.
-  Reportés dans #72 : joueur intouchable après un coup, brûler au
-  soleil, riposte, écran rouge, projectiles, mob contre mob, mode
-  paisible.
+  Reportés dans #72 : riposte, écran rouge, projectiles, mob contre
+  mob, mode paisible.
+- **Suites des mobs** (#83, 2026-12-03, options : #91). `immune` dans
+  `Survival` (joueur et `vitals` des mobs) : après un coup qui porte, les
+  coups des `immune` secondes suivantes sont ignorés, recul et son
+  compris (`Vitals::struck`, seul chemin d'un coup reçu ; `apply` reste
+  pour `eaten`). Joueur : 0,5 s. Le zombie brûle au soleil par une simple
+  règle de jauge (`Daylight` + `SkyLight`). Comportement `Flee` : après
+  un coup, le mob part vers une case à l'opposé du frappeur (cochon : en
+  tête de liste). Vu sous WSL : trois zombies au même tick, un seul coup
+  porte (décalés : deux coups par seconde au plus, 6 de vie) ; zombie au soleil de 20 à 2,3 en 40 s. Régénération des mobs
+  passifs : #92.
 - **Sons** (#37, choisi par Warshow après #72). Exploration et options
   dans #74 ; design doc amendé d'abord (§3.1, §3.6, §3.10). Sons calculés
   ou OGG, `sounds` par entrée (casse, pose, pas, coup, blessé, mort, cri,
@@ -925,8 +934,9 @@ lecture du registre 80 ms → 2 ms ; à essayer sous Windows : #80 ;
 options : #79). Menu principal (#42, fait le 2026-12-02 : plusieurs
 mondes, nouveau monde avec nom et seed, réglages de la machine, pause et
 « Sauver et quitter » ; vérifié sous WSL, pas encore essayé sous Windows ;
-options : #85). Accents en carrés vides : #86. Prochains systèmes
-proposés : #82 coffre, #83 suites des mobs, #81 variables
+options : #85). Accents en carrés vides : #86. Coffre (#87, #88, #82)
+et suites des mobs (#83) faits le 2026-12-03. Prochains systèmes
+proposés : #81 variables
 d'environnement, #84 suites de la génération IA. **Tout ce qui attend la 4060** (#53, #51, #30, #23, la
 mer, le coût des mobs) est rassemblé dans **#64** (label `qa`).
 Ce qui a été reporté (#18, #27, #28) est listé

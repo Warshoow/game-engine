@@ -1700,3 +1700,36 @@ piles déposées, contenu gardé après relance, coffre cassé puis piles
 ramassées entières. Le clavier simulé n'arrivait pas à la fenêtre ce
 jour-là (F1 sans effet non plus) : Échap et E sur la fenêtre du coffre
 restent à essayer sous Windows.
+
+## 2026-12-03 — Suites des mobs (#83)
+
+Exploration présentée à Warshow, recos validées (« ta reco me va très
+bien ») ; options comparées dans #91.
+
+- **Intouchable après un coup** : un champ `immune` dans `Survival`,
+  donc lu aussi dans les `vitals` d'un mob, plutôt qu'un champ du joueur
+  seul (il aurait existé sans effet chez les mobs). Un coup ignoré ne fait
+  ni recul ni son. `core.ron` : 0,5 s pour le joueur, rien pour les mobs,
+  l'équilibre du combat contre eux ne change pas (décision prise sans
+  Warshow, dans la reco).
+- **Soleil** : le ticket croyait qu'il fallait accepter `SkyLight` dans
+  les règles des mobs ; c'était déjà le cas (mêmes `Senses` que le
+  joueur). Une règle du zombie suffit, avec `Daylight` parce que la
+  lumière du ciel ne baisse pas la nuit. Pas de flammes ni de son `hurt`
+  pour une perte par règle : reportés dans #91.
+- **Fuite** : `Flee` vise une case à l'opposé du frappeur plutôt que la
+  panique au hasard de Minecraft, qui peut courir vers le joueur. Réglages
+  du cochon choisis sans Warshow : 2,6 m/s pendant 4 s, cases à 8 m.
+- Warshow note que la régénération des mobs passifs mériterait un ticket :
+  #92. Elle s'écrit déjà en donnée (règle sans condition) ; reste à
+  décider si `core.ron` en veut, et sous quelles conditions.
+
+Vu sous WSL sur une copie de save, de jour : trois zombies collés au
+joueur frappent au même tick, un seul coup porte (3 de vie par seconde
+au lieu de 9). Ce chiffre ne vaut que pour des coups synchrones : en vraie
+partie les zombies arrivent décalés, et avec 0,5 s jusqu'à deux coups
+portent par seconde, soit 6 au plus (relevé par un agent annexe). Gardé à
+0,5 s, valeur de la reco validée par Warshow ; `immune: 1.0` donnerait un
+coup par seconde au plus, à juger à la main si 6 reste trop dur ; un zombie sous le ciel passe de 20 à 2,3 en 40 s, un autre
+meurt, celui coincé dans un bloc reste à 20. La fuite du cochon n'est
+vérifiée que par test (cliquer un cochon qui erre sous WSL est peu fiable).

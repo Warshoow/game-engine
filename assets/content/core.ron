@@ -240,6 +240,8 @@
         behaviors: [
             // `keep` : un cochon apparu seul qui a suivi le blé 10 s en tout
             // reste (élevage) ; le croiser blé en main ne suffit pas.
+            // Frappé : il s'éloigne du joueur en courant pendant 4 s (#83).
+            Flee(speed: 2.6, time: 4.0, range: 8.0),
             Follow(holding: "core:wheat", range: 10.0, speed: 1.6, keep: Some(10.0)),
             LookAt(range: 6.0, time: 3.0),
             Wander(speed: 1.0, range: 8.0, pause: 6.0),
@@ -276,8 +278,8 @@
 
     // Mob hostile (#72) : apparaît dans le noir (nuit, grotte), poursuit le
     // joueur qu'il voit à moins de 16 m et le frappe une fois par seconde.
-    // Plus lent que le joueur (5 m/s) : on peut le fuir. Il ne brûle pas
-    // au soleil (reporté, #72) : apparu la nuit, il reste le jour.
+    // Plus lent que le joueur (5 m/s) : on peut le fuir. Le jour, il brûle
+    // sous le ciel ouvert (#83) ; à l'ombre ou en grotte, il reste.
     (identifier: "core:zombie",
         sounds: (idle: "zombie_idle", hurt: "zombie_hurt", death: "zombie_death", hit: "punch"),
         kind: EntityType((size: (0.6, 1.9),
@@ -310,6 +312,10 @@
                 (when: [HeadInLiquid], change: [("breath", -1.0)]),
                 (when: [Not(HeadInLiquid)], change: [("breath", 5.0)]),
                 (when: [Gauge("breath", (0.0, 0.0))], change: [("health", -2.0)]),
+                // Brûle au soleil (#83) : en plein jour sous le ciel ouvert,
+                // hors de l'eau. La lumière du ciel ne baisse pas la nuit,
+                // d'où `Daylight` en plus. 20 s pour mourir.
+                (when: [Daylight((0.5, 1.0)), SkyLight((0.9, 1.0)), Not(HeadInLiquid)], change: [("health", -1.0)]),
             ],
             fall: Some((gauge: "health", safe: 3.5, per_m: 1.0)),
             death: Some((gauge: "health")),
